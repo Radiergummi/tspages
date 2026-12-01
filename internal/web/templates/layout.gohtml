@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>tspages{{template "title" .}}</title>
     <link rel="stylesheet" href="{{asset "main.css"}}">
+    <link rel="icon" type="image/svg+xml" href="/assets/dist/logo.svg">
+    <link rel="apple-touch-icon" href="/assets/dist/logo.svg">
     <link rel="alternate" type="application/atom+xml" title="tspages deployments" href="/feed.atom">
     {{template "head-extra" .}}
     {{viteclient}}
@@ -54,6 +56,7 @@
 
         <!-- region Logo -->
         <a class="flex items-center gap-2.5 mr-4 sm:mr-8 shrink-0 no-underline" href="/sites">
+            <img src="/assets/dist/logo.svg" alt="" class="h-6 w-6 rounded-md" aria-hidden="true">
             <span class="text-lg font-semibold text-black dark:text-base-200 tracking-tight">
                 tspages
             </span>
