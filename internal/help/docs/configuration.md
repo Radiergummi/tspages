@@ -8,6 +8,9 @@ category: reference
 tspages is configured via a TOML file (default: `tspages.toml`). Specify a different path with
 `tspages -config /path/to/tspages.toml`.
 
+The config file is optional: when it does not exist, tspages starts from defaults and environment
+variables alone. Environment variables take precedence over the config file either way.
+
 ## Full reference
 
 ```toml
@@ -55,8 +58,11 @@ enabled = false                                 # accept form submissions (defau
 
 ## Environment variables
 
-Every `[tailscale]` and `[server]` setting can be set via environment variables. Config file values
-always take precedence over environment variables.
+Every `[tailscale]`, `[server]`, and simple `[defaults]` setting can be set via environment variables.
+Environment variables take precedence over config file values (12-factor convention): a variable set
+in the environment overrides the same field in `tspages.toml`, and unset variables fall back to the
+file, then to the default. Structured `[defaults]` values -- `headers`, `redirects`, `forms`, and
+webhook settings -- remain config-file only.
 
 | Variable                 | Overrides                 | Notes                          |
 | ------------------------ | ------------------------- | ------------------------------ |
@@ -96,6 +102,14 @@ query_burst = 10         # (default: 10)
 | `TSPAGES_RATE_SUBMIT_BURST`   | `rate_limits.submit_burst` | 10      |
 | `TSPAGES_RATE_QUERY_RATE`     | `rate_limits.query_rate`   | 5       |
 | `TSPAGES_RATE_QUERY_BURST`    | `rate_limits.query_burst`  | 10      |
+| `TSPAGES_DEFAULTS_PUBLIC`      | `defaults.public`            | `true`/`false`   |
+| `TSPAGES_DEFAULTS_SPA_ROUTING` | `defaults.spa_routing`       | `true`/`false`   |
+| `TSPAGES_DEFAULTS_HTML_EXTENSIONS` | `defaults.html_extensions` | `true`/`false` |
+| `TSPAGES_DEFAULTS_ANALYTICS`   | `defaults.analytics`          | `true`/`false`   |
+| `TSPAGES_DEFAULTS_DIRECTORY_LISTING` | `defaults.directory_listing` | `true`/`false` |
+| `TSPAGES_DEFAULTS_INDEX_PAGE`  | `defaults.index_page`         |                  |
+| `TSPAGES_DEFAULTS_NOT_FOUND_PAGE` | `defaults.not_found_page`  |                  |
+| `TSPAGES_DEFAULTS_TRAILING_SLASH` | `defaults.trailing_slash` | `"add"`/`"remove"`|
 
 Rate limiting runs after authentication, so authenticated users are keyed by their Tailscale login
 name. Anonymous requests on public Funnel sites are keyed by remote IP address.

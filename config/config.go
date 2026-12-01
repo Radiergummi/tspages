@@ -46,7 +46,14 @@ type ServerConfig struct {
 
 func Load(path string) (*Config, error) {
 	var cfg Config
-	md, err := toml.DecodeFile(path, &cfg)
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("reading config: %w", err)
+	}
+	// A missing config file is not an error: tspages starts from defaults
+	// and environment variables alone. Decoding the (possibly empty) data
+	// yields a metadata value that behaves as if no keys were defined.
+	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
@@ -60,7 +67,9 @@ func Load(path string) (*Config, error) {
 		slog.Warn("unknown keys in config file (check for typos)", "component", "config", "keys", strings.Join(keys, ", "))
 	}
 
-	// All fields follow TOML > env var > default precedence.
+	// All fields follow env var > TOML > default precedence (12-factor).
+	// A missing config file is treated like an empty one: defaults and
+	// environment variables apply.
 	strDefault(&cfg.Tailscale.Hostname, "TSPAGES_HOSTNAME", "pages")
 	strDefault(&cfg.Tailscale.StateDir, "TSPAGES_STATE_DIR", "./state")
 	strDefault(&cfg.Tailscale.AuthKey, "TS_AUTHKEY", "")
@@ -99,6 +108,19 @@ func Load(path string) (*Config, error) {
 	if err := intDefault(md, &cfg.RateLimits.QueryBurst, "TSPAGES_RATE_QUERY_BURST", 10, "rate_limits", "query_burst"); err != nil {
 		return nil, err
 	}
+
+	// [defaults]: the simple per-site defaults are also settable via
+	// environment variables (12-factor precedence: env beats file).
+	// Structured values (headers, redirects, forms, webhooks) remain
+	// config-file only.
+	boolPtrDefault(&cfg.Defaults.Public, "TSPAGES_DEFAULTS_PUBLIC")
+	boolPtrDefault(&cfg.Defaults.SPARouting, "TSPAGES_DEFAULTS_SPA_ROUTING")
+	boolPtrDefault(&cfg.Defaults.HTMLExtensions, "TSPAGES_DEFAULTS_HTML_EXTENSIONS")
+	boolPtrDefault(&cfg.Defaults.Analytics, "TSPAGES_DEFAULTS_ANALYTICS")
+	boolPtrDefault(&cfg.Defaults.DirectoryListing, "TSPAGES_DEFAULTS_DIRECTORY_LISTING")
+	strDefault(&cfg.Defaults.IndexPage, "TSPAGES_DEFAULTS_INDEX_PAGE", "")
+	strDefault(&cfg.Defaults.NotFoundPage, "TSPAGES_DEFAULTS_NOT_FOUND_PAGE", "")
+	strDefault(&cfg.Defaults.TrailingSlash, "TSPAGES_DEFAULTS_TRAILING_SLASH", "")
 
 	if cfg.Server.MaxUploadMB < 0 {
 		return nil, fmt.Errorf("max_upload_mb must be non-negative, got %d", cfg.Server.MaxUploadMB)
@@ -141,23 +163,35 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// strDefault fills *dst from envKey if *dst is empty (not set in TOML),
-// then falls back to def.
+// strDefault fills *dst from envKey when set, then keeps a non-empty
+// TOML value, then falls back to def. Environment variables take
+// precedence over the config file (12-factor convention).
 func strDefault(dst *string, envKey, def string) {
-	if *dst == "" {
-		*dst = os.Getenv(envKey)
+	if v := os.Getenv(envKey); v != "" {
+		*dst = v
+		return
 	}
 	if *dst == "" {
 		*dst = def
 	}
 }
 
-// intDefault fills *dst from envKey if the TOML key was not defined,
-// then falls back to def.
-func intDefault(md toml.MetaData, dst *int, envKey string, def int, tomlPath ...string) error {
-	if md.IsDefined(tomlPath...) {
-		return nil
+// boolPtrDefault overrides a *bool config value from envKey when set
+// (12-factor: environment beats config file). Unset env vars leave the
+// TOML value -- or nil, meaning unset -- untouched. Accepts "true" and
+// "1" as truthy values.
+func boolPtrDefault(dst **bool, envKey string) {
+	v := os.Getenv(envKey)
+	if v == "" {
+		return
 	}
+	b := v == "true" || v == "1"
+	*dst = &b
+}
+
+// intDefault fills *dst from envKey when set, then keeps a TOML value
+// if the key was defined, then falls back to def.
+func intDefault(md toml.MetaData, dst *int, envKey string, def int, tomlPath ...string) error {
 	if v := os.Getenv(envKey); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -166,16 +200,16 @@ func intDefault(md toml.MetaData, dst *int, envKey string, def int, tomlPath ...
 		*dst = n
 		return nil
 	}
+	if md.IsDefined(tomlPath...) {
+		return nil
+	}
 	*dst = def
 	return nil
 }
 
-// floatDefault fills *dst from envKey if the TOML key was not defined,
-// then falls back to def.
+// floatDefault fills *dst from envKey when set, then keeps a TOML value
+// if the key was defined, then falls back to def.
 func floatDefault(md toml.MetaData, dst *float64, envKey string, def float64, tomlPath ...string) error {
-	if md.IsDefined(tomlPath...) {
-		return nil
-	}
 	if v := os.Getenv(envKey); v != "" {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
@@ -184,18 +218,22 @@ func floatDefault(md toml.MetaData, dst *float64, envKey string, def float64, to
 		*dst = f
 		return nil
 	}
+	if md.IsDefined(tomlPath...) {
+		return nil
+	}
 	*dst = def
 	return nil
 }
 
-// boolDefault fills *dst from envKey if the TOML key was not defined,
-// then falls back to def. Accepts "true" and "1" as truthy values.
+// boolDefault fills *dst from envKey when set, then keeps a TOML value
+// if the key was defined, then falls back to def. Accepts "true" and "1"
+// as truthy values.
 func boolDefault(md toml.MetaData, dst *bool, envKey string, def bool, tomlPath ...string) {
-	if md.IsDefined(tomlPath...) {
-		return
-	}
 	if v := os.Getenv(envKey); v != "" {
 		*dst = v == "true" || v == "1"
+		return
+	}
+	if md.IsDefined(tomlPath...) {
 		return
 	}
 	*dst = def
