@@ -8,9 +8,19 @@ import (
 )
 
 func TestLoad_MissingFile(t *testing.T) {
-	_, err := Load("/nonexistent/path/tspages.toml")
-	if err == nil {
-		t.Fatal("expected error for missing file")
+	// A missing config file is fine: defaults and env vars apply.
+	cfg, err := Load("/nonexistent/path/tspages.toml")
+	if err != nil {
+		t.Fatalf("expected no error for missing file, got: %v", err)
+	}
+	if cfg.Tailscale.Hostname != "pages" {
+		t.Errorf("hostname = %q, want default %q", cfg.Tailscale.Hostname, "pages")
+	}
+	if cfg.Server.DataDir != "./data" {
+		t.Errorf("data_dir = %q, want default %q", cfg.Server.DataDir, "./data")
+	}
+	if cfg.Server.MaxUploadMB != 500 {
+		t.Errorf("max_upload_mb = %d, want default 500", cfg.Server.MaxUploadMB)
 	}
 }
 
@@ -287,7 +297,7 @@ capability = "example.com/cap/pages"
 	}
 }
 
-func TestLoad_HealthAddrFromConfig(t *testing.T) {
+func TestLoad_HealthAddrEnvBeatsConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tspages.toml")
 	if err := os.WriteFile(path, []byte(`
@@ -300,15 +310,15 @@ health_addr = ":9090"
 		t.Fatal(err)
 	}
 
-	// Env should be ignored when config sets the value.
+	// Environment variables take precedence over config file values.
 	t.Setenv("TSPAGES_HEALTH_ADDR", ":8080")
 
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Server.HealthAddr != ":9090" {
-		t.Errorf("health_addr = %q, want %q", cfg.Server.HealthAddr, ":9090")
+	if cfg.Server.HealthAddr != ":8080" {
+		t.Errorf("health_addr = %q, want %q (env should win)", cfg.Server.HealthAddr, ":8080")
 	}
 }
 
@@ -468,7 +478,8 @@ health_addr     = ":9999"
 hide_footer     = true
 `), 0644)
 
-	// Set ALL env vars — config file should win for every field.
+	// Set ALL env vars — environment variables should win for every
+	// field (12-factor precedence).
 	t.Setenv("TSPAGES_HOSTNAME", "fromenv")
 	t.Setenv("TSPAGES_STATE_DIR", "/env/state")
 	t.Setenv("TS_AUTHKEY", "tskey-env")
@@ -491,17 +502,17 @@ hide_footer     = true
 		got  any
 		want any
 	}{
-		{"hostname", cfg.Tailscale.Hostname, "fromfile"},
-		{"state_dir", cfg.Tailscale.StateDir, "/file/state"},
-		{"auth_key", cfg.Tailscale.AuthKey, "tskey-file"},
-		{"capability", cfg.Tailscale.Capability, "file.com/cap/pages"},
-		{"data_dir", cfg.Server.DataDir, "/file/data"},
-		{"max_upload_mb", cfg.Server.MaxUploadMB, 999},
-		{"max_sites", cfg.Server.MaxSites, 88},
-		{"max_deployments", cfg.Server.MaxDeployments, 77},
-		{"log_level", cfg.Server.LogLevel, "debug"},
-		{"health_addr", cfg.Server.HealthAddr, ":9999"},
-		{"hide_footer", cfg.Server.HideFooter, true},
+		{"hostname", cfg.Tailscale.Hostname, "fromenv"},
+		{"state_dir", cfg.Tailscale.StateDir, "/env/state"},
+		{"auth_key", cfg.Tailscale.AuthKey, "tskey-env"},
+		{"capability", cfg.Tailscale.Capability, "env.com/cap/pages"},
+		{"data_dir", cfg.Server.DataDir, "/env/data"},
+		{"max_upload_mb", cfg.Server.MaxUploadMB, 1},
+		{"max_sites", cfg.Server.MaxSites, 2},
+		{"max_deployments", cfg.Server.MaxDeployments, 3},
+		{"log_level", cfg.Server.LogLevel, "error"},
+		{"health_addr", cfg.Server.HealthAddr, ":1111"},
+		{"hide_footer", cfg.Server.HideFooter, false},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -523,5 +534,87 @@ func TestLoad_InvalidIntEnv(t *testing.T) {
 				t.Fatalf("expected error for %s=notanumber", envKey)
 			}
 		})
+	}
+}
+
+func TestLoad_MissingFileWithEnv(t *testing.T) {
+	t.Setenv("TSPAGES_CAPABILITY", "example.com/cap/pages")
+	t.Setenv("TSPAGES_DATA_DIR", "/data")
+	t.Setenv("TSPAGES_LOG_LEVEL", "debug")
+
+	cfg, err := Load("/nonexistent/path/tspages.toml")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Tailscale.Capability != "example.com/cap/pages" {
+		t.Errorf("capability = %q", cfg.Tailscale.Capability)
+	}
+	if cfg.Server.DataDir != "/data" {
+		t.Errorf("data_dir = %q", cfg.Server.DataDir)
+	}
+	if cfg.Server.LogLevel != "debug" {
+		t.Errorf("log_level = %q", cfg.Server.LogLevel)
+	}
+}
+
+func TestLoad_DefaultsFromEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tspages.toml")
+	if err := os.WriteFile(path, []byte(`
+[defaults]
+public = true
+index_page = "from-file.html"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Env overrides TOML where both are set, applies where TOML is unset.
+	t.Setenv("TSPAGES_DEFAULTS_PUBLIC", "false")           // overrides true
+	t.Setenv("TSPAGES_DEFAULTS_SPA_ROUTING", "true")       // absent in TOML
+	t.Setenv("TSPAGES_DEFAULTS_INDEX_PAGE", "from-env")    // overrides TOML
+	t.Setenv("TSPAGES_DEFAULTS_NOT_FOUND_PAGE", "404-env") // absent in TOML
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Defaults.Public == nil || *cfg.Defaults.Public {
+		t.Errorf("public = %v, want false (env beats TOML)", cfg.Defaults.Public)
+	}
+	if cfg.Defaults.SPARouting == nil || !*cfg.Defaults.SPARouting {
+		t.Errorf("spa_routing = %v, want true from env", cfg.Defaults.SPARouting)
+	}
+	if cfg.Defaults.IndexPage != "from-env" {
+		t.Errorf("index_page = %q, want %q (env beats TOML)", cfg.Defaults.IndexPage, "from-env")
+	}
+	if cfg.Defaults.NotFoundPage != "404-env" {
+		t.Errorf("not_found_page = %q", cfg.Defaults.NotFoundPage)
+	}
+	// Fields untouched by env stay as decoded from TOML (or unset).
+	if cfg.Defaults.DirectoryListing != nil {
+		t.Errorf("directory_listing = %v, want nil", cfg.Defaults.DirectoryListing)
+	}
+}
+
+func TestLoad_DefaultsFromTOMLWithoutEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tspages.toml")
+	if err := os.WriteFile(path, []byte(`
+[defaults]
+public = true
+trailing_slash = "add"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Defaults.Public == nil || !*cfg.Defaults.Public {
+		t.Errorf("public = %v, want true", cfg.Defaults.Public)
+	}
+	if cfg.Defaults.TrailingSlash != "add" {
+		t.Errorf("trailing_slash = %q", cfg.Defaults.TrailingSlash)
 	}
 }
