@@ -9,6 +9,7 @@ RUN --mount=type=cache,target=/root/.npm \
 
 COPY --link vite.config.ts tsconfig.json ./
 COPY --link web/ web/
+COPY --link internal/ internal/
 
 RUN npx vite build
 
