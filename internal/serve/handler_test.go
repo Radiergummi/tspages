@@ -2253,3 +2253,39 @@ func TestBuildBreadcrumbs(t *testing.T) {
 		}
 	}
 }
+
+// A request path such as /%2Fevil.com decodes to //evil.com; redirecting to a
+// path derived from it must not produce a protocol-relative Location header.
+func TestHandler_RedirectsStayOnSite(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     storage.SiteConfig
+		reqPath string
+		want    string
+	}{
+		{"trailing slash remove", storage.SiteConfig{TrailingSlash: "remove"}, "//evil.com/", "/evil.com"},
+		{"trailing slash add", storage.SiteConfig{TrailingSlash: "add"}, "//evil", "/evil/"},
+		{"clean urls", storage.SiteConfig{}, "//evil.com/page.html", "/evil.com/page"},
+		{"redirect splat", storage.SiteConfig{Redirects: []storage.RedirectRule{{From: "/old/*", To: "/*"}}}, "/old//evil.com", "/evil.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := storage.New(t.TempDir())
+			setupSite(t, store, "docs", "aaa11111", map[string]string{"index.html": "hi"})
+			store.WriteDeploymentConfig("docs", "aaa11111", tt.cfg)
+
+			h := NewHandler(store, "docs", "", storage.SiteConfig{})
+			req := httptest.NewRequest("GET", "/", nil)
+			req.URL.Path = tt.reqPath
+			req = withCaps(req, []auth.Cap{{Access: "view", Sites: []string{"docs"}}})
+			req.SetPathValue("path", strings.TrimPrefix(tt.reqPath, "/"))
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if loc := rec.Header().Get("Location"); loc != tt.want {
+				t.Errorf("status %d, Location = %q, want %q", rec.Code, loc, tt.want)
+			}
+		})
+	}
+}

@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The admin UI in the published Docker image rendered without most of its styling (no page
   background, broken navigation bar). The image now ships the same stylesheet as a local build.
+- A request path with an encoded leading slash (such as `/%2Fevil.com/`) could make a site redirect
+  to another host: trailing-slash normalization, clean-URL redirects, `/*` splat redirects, and the
+  redirect after a form submission all produced protocol-relative `Location` headers. Those
+  redirects now always stay on the site.
 
 ## [0.7.0] - 2026-03-06
 

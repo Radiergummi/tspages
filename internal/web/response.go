@@ -41,3 +41,15 @@ func SetAlternateLinks(w http.ResponseWriter, alternates [][2]string) {
 	}
 	w.Header().Set("Link", strings.Join(parts, ", "))
 }
+
+// LocalPath collapses a run of leading slashes or backslashes in p into a
+// single slash. A redirect target built from the request path (which decodes
+// /%2Fevil.com to //evil.com) would otherwise be a protocol-relative URL that
+// browsers follow to another host.
+func LocalPath(p string) string {
+	trimmed := strings.TrimLeft(p, `/\`)
+	if len(trimmed) == len(p) {
+		return p
+	}
+	return "/" + trimmed
+}

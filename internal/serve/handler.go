@@ -22,6 +22,7 @@ import (
 
 	"tspages/internal/auth"
 	"tspages/internal/storage"
+	"tspages/internal/web"
 )
 
 //go:embed templates/404.gohtml
@@ -291,7 +292,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Trailing slash normalization (before file resolution).
 	if target, ok := checkTrailingSlash(r.URL.Path, cfg.TrailingSlash); ok {
-		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		http.Redirect(w, r, web.LocalPath(target), http.StatusMovedPermanently)
 		return
 	}
 
@@ -300,7 +301,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Canonical redirect: strip .html/.htm extension when clean URLs are on.
 	if cleanURLs {
 		if target, ok := cleanURLRedirect(r.URL.Path); ok {
-			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			http.Redirect(w, r, web.LocalPath(target), http.StatusMovedPermanently)
 			return
 		}
 	}
@@ -670,7 +671,13 @@ func matchRedirect(rule storage.RedirectRule, pathSegs []string) (string, bool) 
 			}
 		}
 	}
-	return strings.Join(toSegs, "/"), true
+	target := strings.Join(toSegs, "/")
+	// A captured value can start with a slash; keep a site-relative target
+	// from turning into a protocol-relative one.
+	if strings.HasPrefix(rule.To, "/") && !strings.HasPrefix(rule.To, "//") {
+		target = web.LocalPath(target)
+	}
+	return target, true
 }
 
 func (h *Handler) checkRedirects(reqPath string, cfg storage.SiteConfig) (string, int, bool) {
