@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The admin UI in the published Docker image rendered without most of its styling (no page
+  background, broken navigation bar). The image now ships the same stylesheet as a local build.
+
 ## [0.7.0] - 2026-03-06
 
 ### Changed
