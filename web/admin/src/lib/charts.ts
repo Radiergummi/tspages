@@ -503,7 +503,7 @@ export function treemap<T extends Record<string, unknown>>(
     data: {
       datasets: [
         {
-          tree,
+          data: tree,
           key,
           groups: [label],
           spacing: 2,
@@ -526,7 +526,7 @@ export function treemap<T extends Record<string, unknown>>(
           callbacks: {
             title: () => "",
             label: (item: TooltipItem<"treemap">) => {
-              const raw = item.raw as { g?: string; v?: number };
+              const raw = item.parsed as unknown as { g?: string; v?: number };
               return `${raw.g ?? ""}: ${raw.v ?? 0}`;
             },
           },
