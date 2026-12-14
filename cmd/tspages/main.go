@@ -77,6 +77,19 @@ func run() error {
 		return nil
 	}
 
+	// Only the default config path may be missing; an explicit -config
+	// must exist, so a typo'd path fails loudly instead of silently
+	// starting with defaults.
+	explicitConfig := false
+	flag.Visit(func(f *flag.Flag) {
+		explicitConfig = explicitConfig || f.Name == "config"
+	})
+	if explicitConfig {
+		if _, err := os.Stat(*configPath); err != nil {
+			return fmt.Errorf("loading config: %w", err)
+		}
+	}
+
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)

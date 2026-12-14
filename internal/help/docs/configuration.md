@@ -8,6 +8,9 @@ category: reference
 tspages is configured via a TOML file (default: `tspages.toml`). Specify a different path with
 `tspages -config /path/to/tspages.toml`.
 
+The config file is optional: when it does not exist, tspages starts from defaults and environment
+variables alone. Environment variables take precedence over the config file either way.
+
 ## Full reference
 
 ```toml
@@ -55,23 +58,37 @@ enabled = false                                 # accept form submissions (defau
 
 ## Environment variables
 
-Every `[tailscale]` and `[server]` setting can be set via environment variables. Config file values
-always take precedence over environment variables.
+Every `[tailscale]`, `[server]`, and simple `[defaults]` setting can be set via environment variables.
+Environment variables take precedence over config file values (12-factor convention): a variable set
+in the environment overrides the same field in `tspages.toml`, and unset variables fall back to the
+file, then to the default. Structured `[defaults]` values -- `headers`, `redirects`, `forms`, and
+webhook settings -- remain config-file only.
 
-| Variable                 | Overrides                 | Notes                          |
-| ------------------------ | ------------------------- | ------------------------------ |
-| `TS_AUTHKEY`             | `tailscale.auth_key`      | Reusable, tagged auth key      |
-| `TSPAGES_HOSTNAME`       | `tailscale.hostname`      | Control plane tsnet hostname   |
-| `TSPAGES_STATE_DIR`      | `tailscale.state_dir`     | tsnet state directory          |
-| `TSPAGES_CAPABILITY`     | `tailscale.capability`    | Capability name for grants     |
-| `TSPAGES_DATA_DIR`       | `server.data_dir`         | Site storage root              |
-| `TSPAGES_MAX_UPLOAD_MB`  | `server.max_upload_mb`    | Max upload size in MB          |
-| `TSPAGES_MAX_SITES`      | `server.max_sites`        | Max concurrent site servers    |
-| `TSPAGES_MAX_DEPLOYMENTS`| `server.max_deployments`  | Deployments kept per site      |
-| `TSPAGES_LOG_LEVEL`      | `server.log_level`        | Log verbosity level            |
-| `TSPAGES_HEALTH_ADDR`    | `server.health_addr`      | Local health check listener    |
-| `TSPAGES_HIDE_FOOTER`    | `server.hide_footer`      | Hide the admin UI footer       |
-| `TSPAGES_SERVER`         | --                        | Used by the CLI deploy command |
+The official Docker image sets `TSPAGES_HEALTH_ADDR=":9091"` because its `HEALTHCHECK` probes
+that port, so `server.health_addr` in a config file has no effect there.
+
+| Variable                             | Overrides                    | Notes                          |
+| ------------------------------------ | ---------------------------- | ------------------------------ |
+| `TS_AUTHKEY`                         | `tailscale.auth_key`         | Reusable, tagged auth key      |
+| `TSPAGES_HOSTNAME`                   | `tailscale.hostname`         | Control plane tsnet hostname   |
+| `TSPAGES_STATE_DIR`                  | `tailscale.state_dir`        | tsnet state directory          |
+| `TSPAGES_CAPABILITY`                 | `tailscale.capability`       | Capability name for grants     |
+| `TSPAGES_DATA_DIR`                   | `server.data_dir`            | Site storage root              |
+| `TSPAGES_MAX_UPLOAD_MB`              | `server.max_upload_mb`       | Max upload size in MB          |
+| `TSPAGES_MAX_SITES`                  | `server.max_sites`           | Max concurrent site servers    |
+| `TSPAGES_MAX_DEPLOYMENTS`            | `server.max_deployments`     | Deployments kept per site      |
+| `TSPAGES_LOG_LEVEL`                  | `server.log_level`           | Log verbosity level            |
+| `TSPAGES_HEALTH_ADDR`                | `server.health_addr`         | Local health check listener    |
+| `TSPAGES_HIDE_FOOTER`                | `server.hide_footer`         | Hide the admin UI footer       |
+| `TSPAGES_DEFAULTS_PUBLIC`            | `defaults.public`            | `true`/`false`                 |
+| `TSPAGES_DEFAULTS_SPA_ROUTING`       | `defaults.spa_routing`       | `true`/`false`                 |
+| `TSPAGES_DEFAULTS_HTML_EXTENSIONS`   | `defaults.html_extensions`   | `true`/`false`                 |
+| `TSPAGES_DEFAULTS_ANALYTICS`         | `defaults.analytics`          | `true`/`false`                 |
+| `TSPAGES_DEFAULTS_DIRECTORY_LISTING` | `defaults.directory_listing` | `true`/`false`                 |
+| `TSPAGES_DEFAULTS_INDEX_PAGE`        | `defaults.index_page`        | Path relative to the site root |
+| `TSPAGES_DEFAULTS_NOT_FOUND_PAGE`    | `defaults.not_found_page`    | Path relative to the site root |
+| `TSPAGES_DEFAULTS_TRAILING_SLASH`    | `defaults.trailing_slash`    | `add`/`remove`                  |
+| `TSPAGES_SERVER`                     | --                           | Used by the CLI deploy command |
 
 ## Rate Limits
 
