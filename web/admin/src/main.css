@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
-@source "../../../internal/admin/templates";
-@source "../../../internal/deploy/templates";
+@source "../../../internal";
 
 @utility text-muted {
   color: var(--color-base-600);
