@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `TSPAGES_DEFAULTS_*` environment variables for the simple `[defaults]` settings (`public`,
+  `spa_routing`, `html_extensions`, `analytics`, `directory_listing`, `index_page`,
+  `not_found_page`, `trailing_slash`).
+- tspages now starts without a config file at the default path, using defaults and environment
+  variables.
+
+### Changed
+
+- **Breaking:** environment variables now take precedence over `tspages.toml`. Previously a value
+  in the config file silently shadowed the matching environment variable.
+- `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,
+  `not_found_page`, `headers`, or `redirects` values -- from the environment or the config file --
+  now fail startup instead of being silently ignored.
+
 ### Fixed
 
 - The admin UI in the published Docker image rendered without most of its styling (no page
