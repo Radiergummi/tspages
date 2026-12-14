@@ -13,7 +13,7 @@ COPY --link internal/ internal/
 
 RUN npx vite build
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 COPY --link go.mod go.sum ./
