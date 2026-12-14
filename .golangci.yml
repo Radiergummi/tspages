@@ -76,6 +76,12 @@ linters:
         - G706 # log injection via taint
         # AuthKey fields are intentionally named — they hold secrets by design.
         - G117 # field name matches secret pattern
+        # WalkDir callbacks read the deployer's own directory (CLI) or content
+        # extracted by tspages itself; there is no trust boundary to cross.
+        - G122 # race-prone path in WalkDir callback
+        # Redirect targets come from deployer config, or from the request path
+        # via web.LocalPath, which prevents protocol-relative targets.
+        - G710 # open redirect via taint
   exclusions:
     paths:
       - node_modules
