@@ -11,6 +11,7 @@
 - Admin pages that show user data need a matching API endpoint, documented in the OpenAPI spec.
 - In templates, use the component classes from `web/admin/src/main.css` (`@layer components`),
   not inline utility classes.
-- `storage.ValidSiteName` is the only site-name check (name = tsnet hostname = DNS label). The
-  serve handler resolves symlinks before its path containment check; keep that order.
+- Check site names only with `storage.ValidSiteName` (name = tsnet hostname = DNS label), or
+  `ValidSiteNameForSuffix` when creating a site, which also checks the full hostname length.
+- The serve handler resolves symlinks before its path containment check; keep that order.
 - In tests, inject capabilities with `auth.ContextWithCaps` instead of mocking WhoIs.
