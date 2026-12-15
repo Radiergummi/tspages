@@ -764,6 +764,8 @@ func TestMatchRedirect(t *testing.T) {
 		{"splat deep", storage.RedirectRule{From: "/docs/*", To: "/v2/*"}, "/docs/a/b/c", "/v2/a/b/c", true},
 		{"splat root", storage.RedirectRule{From: "/docs/*", To: "/v2/*"}, "/docs/", "/v2/", true},
 		{"external", storage.RedirectRule{From: "/ext", To: "https://example.com"}, "/ext", "https://example.com", true},
+		{"external splat", storage.RedirectRule{From: "/ext/*", To: "https://example.com/*"}, "/ext//a", "https://example.com//a", true},
+		{"protocol-relative splat", storage.RedirectRule{From: "/cdn/*", To: "//cdn.example.com/*"}, "/cdn/a.js", "//cdn.example.com/a.js", true},
 		{"value contains colon param", storage.RedirectRule{From: "/a/:x/:y", To: "/b/:x/:y"}, "/a/:y/hello", "/b/:y/hello", true},
 		{"splat no trailing slash", storage.RedirectRule{From: "/docs/*", To: "/v2/*"}, "/docs", "/v2/", true},
 	}
@@ -2267,6 +2269,7 @@ func TestHandler_RedirectsStayOnSite(t *testing.T) {
 		{"trailing slash add", storage.SiteConfig{TrailingSlash: "add"}, "//evil", "/evil/"},
 		{"clean urls", storage.SiteConfig{}, "//evil.com/page.html", "/evil.com/page"},
 		{"redirect splat", storage.SiteConfig{Redirects: []storage.RedirectRule{{From: "/old/*", To: "/*"}}}, "/old//evil.com", "/evil.com"},
+		{"redirect bare splat", storage.SiteConfig{Redirects: []storage.RedirectRule{{From: "/old/*", To: "*"}}}, "/old///evil.com", "/evil.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

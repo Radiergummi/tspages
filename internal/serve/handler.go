@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -672,12 +673,22 @@ func matchRedirect(rule storage.RedirectRule, pathSegs []string) (string, bool) 
 		}
 	}
 	target := strings.Join(toSegs, "/")
-	// A captured value can start with a slash; keep a site-relative target
-	// from turning into a protocol-relative one.
-	if strings.HasPrefix(rule.To, "/") && !strings.HasPrefix(rule.To, "//") {
+	// A captured value can start with a slash; unless the rule itself names
+	// another host, keep the target from turning into a protocol-relative URL.
+	if !namesHost(rule.To) {
 		target = web.LocalPath(target)
 	}
 	return target, true
+}
+
+// namesHost reports whether a redirect target, as written in the site config,
+// is an absolute ("https://...") or protocol-relative ("//...") URL.
+func namesHost(to string) bool {
+	if strings.HasPrefix(to, "//") {
+		return true
+	}
+	u, err := url.Parse(to)
+	return err == nil && u.Scheme != ""
 }
 
 func (h *Handler) checkRedirects(reqPath string, cfg storage.SiteConfig) (string, int, bool) {
