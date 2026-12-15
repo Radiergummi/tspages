@@ -28,10 +28,11 @@ type RateLimitsConfig struct {
 }
 
 type TailscaleConfig struct {
-	Hostname   string `toml:"hostname"`
-	StateDir   string `toml:"state_dir"`
-	AuthKey    string `toml:"auth_key"`
-	Capability string `toml:"capability"`
+	Hostname   string   `toml:"hostname"`
+	StateDir   string   `toml:"state_dir"`
+	AuthKey    string   `toml:"auth_key"`
+	Capability string   `toml:"capability"`
+	Tags       []string `toml:"tags"`
 }
 
 type ServerConfig struct {
@@ -77,6 +78,21 @@ func Load(path string) (*Config, error) {
 	strDefault(&cfg.Tailscale.StateDir, "TSPAGES_STATE_DIR", "./state")
 	strDefault(&cfg.Tailscale.AuthKey, "TS_AUTHKEY", "")
 	strDefault(&cfg.Tailscale.Capability, "TSPAGES_CAPABILITY", "tspages.mazetti.me/cap/pages")
+	// tailscale.tags (or the TSPAGES_TAGS environment variable,
+	// comma-separated) sets the tags advertised by every tspages server
+	// and applied to the keys tsnet mints from OAuth secrets. Defaults
+	// to no tags, matching untagged auth keys: servers request exactly
+	// what the operator configures. Tags are required when using a
+	// Tailscale OAuth client secret as the auth key; startup fails fast
+	// with a clear error if one is configured without tags.
+	if v := os.Getenv("TSPAGES_TAGS"); v != "" {
+		cfg.Tailscale.Tags = nil
+		for _, tag := range strings.Split(v, ",") {
+			if tag = strings.TrimSpace(tag); tag != "" {
+				cfg.Tailscale.Tags = append(cfg.Tailscale.Tags, tag)
+			}
+		}
+	}
 	strDefault(&cfg.Server.DataDir, "TSPAGES_DATA_DIR", "./data")
 	strDefault(&cfg.Server.LogLevel, "TSPAGES_LOG_LEVEL", "warn")
 	strDefault(&cfg.Server.HealthAddr, "TSPAGES_HEALTH_ADDR", "")

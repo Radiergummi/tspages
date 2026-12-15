@@ -52,6 +52,7 @@ type ManagerConfig struct {
 	Store      *storage.Store
 	StateDir   string
 	AuthKey    string
+	Tags       []string
 	DNSSuffix  string
 	Defaults   storage.SiteConfig
 	MaxSites   int
@@ -63,6 +64,7 @@ type Manager struct {
 	store      *storage.Store
 	stateDir   string
 	authKey    string
+	tags       []string
 	dnsSuffix  string
 	defaults   storage.SiteConfig
 	maxSites   int
@@ -79,6 +81,7 @@ func New(cfg ManagerConfig) *Manager {
 		store:      cfg.Store,
 		stateDir:   cfg.StateDir,
 		authKey:    cfg.AuthKey,
+		tags:       cfg.Tags,
 		dnsSuffix:  cfg.DNSSuffix,
 		defaults:   cfg.Defaults,
 		maxSites:   cfg.MaxSites,
@@ -161,10 +164,11 @@ func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
 	public := merged.Public != nil && *merged.Public
 
 	srv := &tsnet.Server{
-		Hostname: site,
-		Dir:      filepath.Join(m.stateDir, "sites", site),
-		AuthKey:  m.authKey,
-		UserLogf: func(format string, args ...any) { slog.Debug(fmt.Sprintf(format, args...), "component", "tsnet") },
+		Hostname:      site,
+		Dir:           filepath.Join(m.stateDir, "sites", site),
+		AuthKey:       m.authKey,
+		AdvertiseTags: m.tags,
+		UserLogf:      func(format string, args ...any) { slog.Debug(fmt.Sprintf(format, args...), "component", "tsnet") },
 	}
 
 	lc, err := srv.LocalClient()
