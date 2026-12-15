@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The admin UI shows the tspages logo in the header, and uses it as the browser tab icon and iOS
   home-screen icon. The header logo and tab icon follow the system light/dark setting.
+- Tailscale OAuth client secrets can be used directly as `auth_key` (or `TS_AUTHKEY`): tsnet
+  exchanges the secret for a short-lived API token and mints a per-registration auth key, so
+  keys are consumed at registration time and never held long enough to expire. `tailscale.tags`
+  (or `TSPAGES_TAGS`) sets the tags advertised by every server and applied to the minted keys,
+  and is required when using an OAuth secret. A bare secret gets `?ephemeral=false` merged in so
+  nodes are not registered as ephemeral; other query parameters stay the operator's choice.
 - `TSPAGES_DEFAULTS_*` environment variables for the simple `[defaults]` settings (`public`,
   `spa_routing`, `html_extensions`, `analytics`, `directory_listing`, `index_page`,
   `not_found_page`, `trailing_slash`).
