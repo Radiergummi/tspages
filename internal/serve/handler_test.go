@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2291,4 +2292,41 @@ func TestHandler_RedirectsStayOnSite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHandler_ConcurrentInvalidate serves requests while deployments are
+// being invalidated; run with -race to catch unsynchronized cache access.
+func TestHandler_ConcurrentInvalidate(t *testing.T) {
+	store := storage.New(t.TempDir())
+	setupSite(t, store, "docs", "aaa11111", map[string]string{
+		"index.html": "<h1>Docs</h1>",
+		"a/b.html":   "<h1>B</h1>",
+	})
+	h := NewHandler(store, "docs", "", storage.SiteConfig{})
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				h.InvalidateConfig()
+			}
+		}
+	})
+
+	for range 500 {
+		req := httptest.NewRequest("GET", "/a/b", nil)
+		req = withCaps(req, []auth.Cap{{Access: "view", Sites: []string{"docs"}}})
+		req.SetPathValue("path", "a/b")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+	}
+	close(done)
+	wg.Wait()
 }

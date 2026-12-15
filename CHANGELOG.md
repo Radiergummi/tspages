@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to another host: trailing-slash normalization, clean-URL redirects, redirect rules with a `*`
   splat target, and the redirect after a form submission all produced protocol-relative `Location`
   headers. Those redirects now always stay on the site.
+- A request that arrived while a deployment was being activated could be answered with a mix of
+  the old and the new deployment's state, such as a wrong 404 or a stale `304 Not Modified`.
 
 ## [0.7.0] - 2026-03-06
 
