@@ -370,12 +370,15 @@ func run() error {
 	})
 
 	// Local health check listener (plain HTTP, localhost only).
+	var healthSrv *http.Server
 	if addr := cfg.Server.HealthAddr; addr != "" {
 		healthMux := http.NewServeMux()
 		healthMux.Handle("GET /healthz", telemetry.NewHealthHandler(store, recorder))
+		healthSrv = web.NewServer(healthMux)
+		healthSrv.Addr = addr
 		go func() {
 			slog.Info("health check listening", "component", "server", "addr", addr)
-			if err := http.ListenAndServe(addr, healthMux); err != nil {
+			if err := healthSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 				listenErr <- fmt.Errorf("health listener: %w", err)
 			}
 		}()
@@ -430,6 +433,11 @@ func run() error {
 	}
 	if err := redirectSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("redirect server shutdown error", "component", "server", "err", err)
+	}
+	if healthSrv != nil {
+		if err := healthSrv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("health server shutdown error", "component", "server", "err", err)
+		}
 	}
 	return nil
 }

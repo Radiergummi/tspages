@@ -545,3 +545,41 @@ func TestExtract_Xz_SizeLimit(t *testing.T) {
 		t.Fatal("expected xz decompression size limit error")
 	}
 }
+
+func TestSafePath_DotDotPrefixedName(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"..foo", "a/..b/c.txt", "...html"} {
+		if _, err := safePath(dir, name); err != nil {
+			t.Errorf("safePath(%q) returned error: %v", name, err)
+		}
+	}
+	for _, name := range []string{"..", "../x", "a/../../x"} {
+		if _, err := safePath(dir, name); err == nil {
+			t.Errorf("safePath(%q) = nil error, want traversal error", name)
+		}
+	}
+}
+
+func TestExtract_TooManyEntries(t *testing.T) {
+	old := maxArchiveEntries
+	maxArchiveEntries = 2
+	t.Cleanup(func() { maxArchiveEntries = old })
+
+	files := map[string]string{"a.html": "a", "b.html": "b", "c.html": "c"}
+	for name, body := range map[string][]byte{
+		"zip": makeZip(t, files),
+		"tar": makeTar(t, files),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Extract(ExtractRequest{Body: body}, t.TempDir(), 1<<20)
+			if err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
+				t.Fatalf("err = %v, want entry limit error", err)
+			}
+		})
+	}
+
+	maxArchiveEntries = 3
+	if _, err := Extract(ExtractRequest{Body: makeZip(t, files)}, t.TempDir(), 1<<20); err != nil {
+		t.Fatalf("archive at the limit: %v", err)
+	}
+}

@@ -25,7 +25,7 @@ import (
 // ".." components, and any name that would escape destDir after joining.
 func safePath(destDir, entryName string) (string, error) {
 	name := filepath.Clean(entryName)
-	if strings.HasPrefix(name, "..") || filepath.IsAbs(name) {
+	if name == ".." || strings.HasPrefix(name, ".."+string(os.PathSeparator)) || filepath.IsAbs(name) {
 		return "", fmt.Errorf("path traversal detected: %q", entryName)
 	}
 	dest := filepath.Join(destDir, name)
@@ -34,6 +34,28 @@ func safePath(destDir, entryName string) (string, error) {
 		return "", fmt.Errorf("path traversal detected: %q", entryName)
 	}
 	return dest, nil
+}
+
+// maxArchiveEntries caps the number of entries in an uploaded archive, so a
+// small archive of many empty files can't exhaust the disk's inodes.
+// A variable so tests can lower it.
+var maxArchiveEntries = 100_000
+
+// writeEntry writes one archive entry to dest, reading at most limit+1 bytes
+// so the caller can detect an entry that exceeds the remaining size budget.
+func writeEntry(dest string, r io.Reader, limit int64) (int64, error) {
+	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+		return 0, err
+	}
+	out, err := os.Create(dest)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(r, limit+1))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return n, err
 }
 
 //go:embed templates/markdown.gohtml
@@ -188,13 +210,16 @@ func extractTar(r io.Reader, destDir string, maxBytes int64) (int64, error) {
 	tr := tar.NewReader(r)
 	var totalWritten int64
 
-	for {
+	for entries := 1; ; entries++ {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return totalWritten, fmt.Errorf("reading tar: %w", err)
+		}
+		if entries > maxArchiveEntries {
+			return totalWritten, fmt.Errorf("archive has more than %d entries", maxArchiveEntries)
 		}
 
 		dest, err := safePath(destDir, hdr.Name)
@@ -212,15 +237,7 @@ func extractTar(r io.Reader, destDir string, maxBytes int64) (int64, error) {
 				return totalWritten, err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return totalWritten, err
-			}
-			out, err := os.Create(dest)
-			if err != nil {
-				return totalWritten, err
-			}
-			n, err := io.Copy(out, io.LimitReader(tr, maxBytes-totalWritten+1))
-			out.Close()
+			n, err := writeEntry(dest, tr, maxBytes-totalWritten)
 			totalWritten += n
 			if err != nil {
 				return totalWritten, err
@@ -286,6 +303,10 @@ func ExtractZip(r io.ReaderAt, size int64, destDir string, maxBytes int64) (int6
 		return 0, fmt.Errorf("reading zip: %w", err)
 	}
 
+	if len(zr.File) > maxArchiveEntries {
+		return 0, fmt.Errorf("archive has more than %d entries", maxArchiveEntries)
+	}
+
 	var totalWritten int64
 	for _, f := range zr.File {
 		dest, err := safePath(destDir, f.Name)
@@ -300,24 +321,12 @@ func ExtractZip(r io.ReaderAt, size int64, destDir string, maxBytes int64) (int6
 			continue
 		}
 
-		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-			return totalWritten, err
-		}
-
 		rc, err := f.Open()
 		if err != nil {
 			return totalWritten, err
 		}
-
-		out, err := os.Create(dest)
-		if err != nil {
-			rc.Close()
-			return totalWritten, err
-		}
-
-		n, err := io.Copy(out, io.LimitReader(rc, maxBytes-totalWritten+1))
+		n, err := writeEntry(dest, rc, maxBytes-totalWritten)
 		rc.Close()
-		out.Close()
 
 		totalWritten += n
 		if err != nil {

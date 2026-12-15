@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,
   `not_found_page`, `headers`, or `redirects` values -- from the environment or the config file --
   now fail startup instead of being silently ignored.
+- Archives with more than 100,000 entries (files and directories) are rejected, so an upload can't
+  fill the disk with empty files.
 - Sites and the control plane close connections that take longer than 10 seconds to send their
   request headers, or that stay idle for more than 2 minutes. This protects public (Funnel) sites
   from clients that open connections and never finish their request.
@@ -45,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to another host: trailing-slash normalization, clean-URL redirects, redirect rules with a `*`
   splat target, and the redirect after a form submission all produced protocol-relative `Location`
   headers. Those redirects now always stay on the site.
+- Archives containing a file or directory whose name starts with two dots, such as `..config`, were
+  rejected as path traversal. They now deploy; such files are still not served.
+- A failed write of an extracted archive file (for example, a full disk) could go unnoticed and
+  leave a truncated file in the deployment. The deployment now fails instead.
 - A request that arrived while a deployment was being activated could be answered with a mix of
   the old and the new deployment's state, such as a wrong 404 or a stale `304 Not Modified`.
 
