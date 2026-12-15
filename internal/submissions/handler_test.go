@@ -131,6 +131,28 @@ func TestPostHandler_URLEncodedForm(t *testing.T) {
 	}
 }
 
+// A request path such as /%2Fevil.com decodes to //evil.com; the post-submit
+// redirect must not become a protocol-relative URL to another host.
+func TestPostHandler_RedirectStaysOnSite(t *testing.T) {
+	store := newTestStore(t)
+	cfg := formsEnabledConfig()
+	h := NewHandler(store, &spyNotifier{}, "testsite", func() storage.SiteConfig { return cfg })
+
+	r := httptest.NewRequest("POST", "/", strings.NewReader("name=Alice"))
+	r.URL.Path = "//evil.com"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d", w.Code)
+	}
+	if loc := w.Header().Get("Location"); loc != "/evil.com" {
+		t.Errorf("redirect location = %q, want /evil.com", loc)
+	}
+}
+
 func TestPostHandler_SubmitterFromContext(t *testing.T) {
 	store := newTestStore(t)
 	spy := &spyNotifier{}

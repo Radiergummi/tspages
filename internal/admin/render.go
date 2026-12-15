@@ -55,13 +55,11 @@ var (
 // Vite dev server at localhost:5173.
 func DevAssetProxy() http.Handler {
 	target, _ := url.Parse("http://localhost:5173")
-	rp := httputil.NewSingleHostReverseProxy(target)
-	orig := rp.Director
-	rp.Director = func(r *http.Request) {
-		orig(r)
-		r.Host = target.Host
+	return &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+		},
 	}
-	return rp
 }
 
 // DevWebSocketProxy returns an HTTP handler that tunnels WebSocket
