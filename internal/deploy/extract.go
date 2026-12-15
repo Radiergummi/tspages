@@ -20,34 +20,24 @@ import (
 	"github.com/yuin/goldmark/extension"
 )
 
-// safePath validates an archive entry name against path traversal and returns
-// the cleaned destination path within destDir. It rejects absolute paths,
-// ".." components, and any name that would escape destDir after joining.
-func safePath(destDir, entryName string) (string, error) {
-	name := filepath.Clean(entryName)
-	if name == ".." || strings.HasPrefix(name, ".."+string(os.PathSeparator)) || filepath.IsAbs(name) {
-		return "", fmt.Errorf("path traversal detected: %q", entryName)
-	}
-	dest := filepath.Join(destDir, name)
-	cleanBase := filepath.Clean(destDir) + string(os.PathSeparator)
-	if !strings.HasPrefix(dest, cleanBase) && dest != filepath.Clean(destDir) {
-		return "", fmt.Errorf("path traversal detected: %q", entryName)
-	}
-	return dest, nil
-}
-
 // maxArchiveEntries caps the number of entries in an uploaded archive, so a
 // small archive of many empty files can't exhaust the disk's inodes.
 // A variable so tests can lower it.
 var maxArchiveEntries = 100_000
 
-// writeEntry writes one archive entry to dest, reading at most limit+1 bytes
-// so the caller can detect an entry that exceeds the remaining size budget.
-func writeEntry(dest string, r io.Reader, limit int64) (int64, error) {
-	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+// Archive entries are written through an os.Root opened on the deployment
+// directory, which rejects any entry name (absolute, or with ".." components)
+// that would resolve outside it, including through symlinks. Names are
+// cleaned first, because os.Root resolves "a/.." only if "a" exists.
+
+// writeEntry writes one archive entry to name within root, reading at most
+// limit+1 bytes so the caller can detect an entry that exceeds the remaining
+// size budget.
+func writeEntry(root *os.Root, name string, r io.Reader, limit int64) (int64, error) {
+	if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		return 0, err
 	}
-	out, err := os.Create(dest)
+	out, err := root.Create(name)
 	if err != nil {
 		return 0, err
 	}
@@ -207,6 +197,12 @@ func extractXz(body []byte, destDir string, maxBytes int64) (int64, error) {
 }
 
 func extractTar(r io.Reader, destDir string, maxBytes int64) (int64, error) {
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+
 	tr := tar.NewReader(r)
 	var totalWritten int64
 
@@ -222,22 +218,18 @@ func extractTar(r io.Reader, destDir string, maxBytes int64) (int64, error) {
 			return totalWritten, fmt.Errorf("archive has more than %d entries", maxArchiveEntries)
 		}
 
-		dest, err := safePath(destDir, hdr.Name)
-		if err != nil {
-			return totalWritten, err
-		}
-
+		name := filepath.Clean(hdr.Name)
 		switch hdr.Typeflag {
 		case tar.TypeSymlink, tar.TypeLink:
 			// Symlinks and hardlinks are rejected — they could escape the
 			// deployment directory or be used for write-through attacks.
 			return totalWritten, fmt.Errorf("unsupported tar entry type (symlink/hardlink): %q", hdr.Name)
 		case tar.TypeDir:
-			if err := os.MkdirAll(dest, 0755); err != nil {
+			if err := root.MkdirAll(name, 0755); err != nil {
 				return totalWritten, err
 			}
 		case tar.TypeReg:
-			n, err := writeEntry(dest, tr, maxBytes-totalWritten)
+			n, err := writeEntry(root, name, tr, maxBytes-totalWritten)
 			totalWritten += n
 			if err != nil {
 				return totalWritten, err
@@ -307,15 +299,17 @@ func ExtractZip(r io.ReaderAt, size int64, destDir string, maxBytes int64) (int6
 		return 0, fmt.Errorf("archive has more than %d entries", maxArchiveEntries)
 	}
 
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+
 	var totalWritten int64
 	for _, f := range zr.File {
-		dest, err := safePath(destDir, f.Name)
-		if err != nil {
-			return totalWritten, err
-		}
-
+		name := filepath.Clean(f.Name)
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(dest, 0755); err != nil {
+			if err := root.MkdirAll(name, 0755); err != nil {
 				return totalWritten, err
 			}
 			continue
@@ -325,7 +319,7 @@ func ExtractZip(r io.ReaderAt, size int64, destDir string, maxBytes int64) (int6
 		if err != nil {
 			return totalWritten, err
 		}
-		n, err := writeEntry(dest, rc, maxBytes-totalWritten)
+		n, err := writeEntry(root, name, rc, maxBytes-totalWritten)
 		rc.Close()
 
 		totalWritten += n

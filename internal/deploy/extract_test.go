@@ -469,19 +469,6 @@ func TestExtract_Tar_RejectsUnknownEntryType(t *testing.T) {
 	}
 }
 
-func TestSafePath_DotEntry(t *testing.T) {
-	dir := t.TempDir()
-	dest, err := safePath(dir, ".")
-	if err != nil {
-		t.Fatalf("safePath(\".\") returned error: %v", err)
-	}
-	// safePath allows "." (resolves to destDir itself).
-	// Callers must handle this — os.Create on a directory will fail.
-	if dest != filepath.Clean(dir) {
-		t.Errorf("dest = %q, want %q", dest, filepath.Clean(dir))
-	}
-}
-
 func TestExtractZip_TrailingSlashNonDir(t *testing.T) {
 	// A ZIP entry with a name ending in "/" but with the directory mode bit
 	// cleared should be handled as a directory (by the name convention),
@@ -546,17 +533,37 @@ func TestExtract_Xz_SizeLimit(t *testing.T) {
 	}
 }
 
-func TestSafePath_DotDotPrefixedName(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"..foo", "a/..b/c.txt", "...html"} {
-		if _, err := safePath(dir, name); err != nil {
-			t.Errorf("safePath(%q) returned error: %v", name, err)
+func TestExtract_EntryNames(t *testing.T) {
+	for _, name := range []string{"..config", "a/..b/c.txt", "...html", "./x.html", "a/../y.html"} {
+		dir := t.TempDir()
+		if _, err := Extract(ExtractRequest{Body: makeTar(t, map[string]string{name: "ok"})}, dir, 1<<20); err != nil {
+			t.Errorf("entry %q: unexpected error: %v", name, err)
+			continue
+		}
+		if got := readFile(t, filepath.Join(dir, name)); got != "ok" {
+			t.Errorf("entry %q: content = %q, want %q", name, got, "ok")
 		}
 	}
-	for _, name := range []string{"..", "../x", "a/../../x"} {
-		if _, err := safePath(dir, name); err == nil {
-			t.Errorf("safePath(%q) = nil error, want traversal error", name)
+	for _, name := range []string{"..", "../x", "a/../../x", "/etc/x"} {
+		if _, err := Extract(ExtractRequest{Body: makeTar(t, map[string]string{name: "x"})}, t.TempDir(), 1<<20); err == nil {
+			t.Errorf("entry %q: expected an error, got none", name)
 		}
+	}
+}
+
+// A directory symlink already inside the deployment directory must not let
+// an entry write through it to the outside.
+func TestExtract_DoesNotFollowSymlinkOutOfDest(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Extract(ExtractRequest{Body: makeZip(t, map[string]string{"link/pwned.html": "x"})}, dir, 1<<20)
+	if err == nil {
+		t.Fatal("expected an error writing through a symlink, got none")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "pwned.html")); err == nil {
+		t.Fatal("entry was written outside the deployment directory")
 	}
 }
 
