@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to another host: trailing-slash normalization, clean-URL redirects, redirect rules with a `*`
   splat target, and the redirect after a form submission all produced protocol-relative `Location`
   headers. Those redirects now always stay on the site.
+- Release binaries and the Docker image are built with Go 1.27.5, which fixes a standard-library
+  vulnerability in HTTP/2 handling ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)).
 - Archives containing a file or directory whose name starts with two dots, such as `..config`, were
   rejected as path traversal. They now deploy; such files are still not served.
 - A failed write of an extracted archive file (for example, a full disk) could go unnoticed and
