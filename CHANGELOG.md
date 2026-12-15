@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,
   `not_found_page`, `headers`, or `redirects` values -- from the environment or the config file --
   now fail startup instead of being silently ignored.
+- Building tspages from source now requires Go 1.27.4 or newer, as required by the updated
+  Tailscale client library (v1.106).
 
 ### Fixed
 

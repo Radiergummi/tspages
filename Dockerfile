@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-alpine AS frontend
+FROM node:26-alpine AS frontend
 WORKDIR /src
 
 COPY --link package.json package-lock.json ./
@@ -13,7 +13,7 @@ COPY --link internal/ internal/
 
 RUN npx vite build
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 COPY --link go.mod go.sum ./
@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
  go build -o /tspages "./cmd/tspages"
 
-FROM alpine:3.23
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates
 COPY --from=build /tspages /usr/local/bin/tspages
 
