@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `not_found_page`, `trailing_slash`).
 - tspages now starts without a config file at the default path, using defaults and environment
   variables.
+- Sites and the control plane redirect plain HTTP on port 80 to HTTPS on their full MagicDNS name,
+  so typing a short name like `docs/` into a browser works. Allow port 80 in your tailnet grant to
+  use it (`"ip": ["80", "443"]`).
 
 ### Changed
 
@@ -24,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,
   `not_found_page`, `headers`, or `redirects` values -- from the environment or the config file --
   now fail startup instead of being silently ignored.
+- Sites and the control plane close connections that take longer than 10 seconds to send their
+  request headers, or that stay idle for more than 2 minutes. This protects public (Funnel) sites
+  from clients that open connections and never finish their request.
 - Building tspages from source now requires Go 1.27.4 or newer, as required by the updated
   Tailscale client library (v1.106).
 

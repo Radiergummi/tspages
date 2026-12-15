@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -389,10 +390,28 @@ func run() error {
 	defer stop()
 
 	cop := http.NewCrossOriginProtection()
-	httpSrv := &http.Server{Handler: httplog.Wrap(cop.Handler(mux))}
+	httpSrv := web.NewServer(httplog.Wrap(cop.Handler(mux)))
 	go func() {
-		if err := httpSrv.Serve(ln); err != http.ErrServerClosed {
+		if err := httpSrv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			listenErr <- fmt.Errorf("serve: %w", err)
+		}
+	}()
+
+	// Redirect plain HTTP (e.g. a browser opening "pages/") to HTTPS on the
+	// full MagicDNS name, which the TLS certificate is valid for.
+	httpLn, err := srv.Listen("tcp", ":80")
+	if err != nil {
+		return fmt.Errorf("listen for HTTP redirects failed: %w", err)
+	}
+	defer httpLn.Close()
+	controlFQDN := ""
+	if dnsSuffix != "" {
+		controlFQDN = cfg.Tailscale.Hostname + "." + dnsSuffix
+	}
+	redirectSrv := web.NewServer(web.HTTPSRedirect(controlFQDN))
+	go func() {
+		if err := redirectSrv.Serve(httpLn); !errors.Is(err, http.ErrServerClosed) {
+			listenErr <- fmt.Errorf("serve HTTP redirects: %w", err)
 		}
 	}()
 
@@ -408,6 +427,9 @@ func run() error {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown error", "component", "server", "err", err)
+	}
+	if err := redirectSrv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("redirect server shutdown error", "component", "server", "err", err)
 	}
 	return nil
 }

@@ -76,6 +76,9 @@ across all capability objects for each access level.
 All examples below use `tspages.mazetti.me/cap/pages` as the capability name. Replace this with
 whatever you set in `tailscale.capability` in your config.
 
+The examples allow port 443 only. Add `"80"` to `ip` if you want plain-HTTP requests (such as a
+browser opening `docs/`) to be redirected to HTTPS.
+
 **Let all tailnet members browse all sites:**
 
 ```json
