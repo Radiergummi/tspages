@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the Docker image runs as the unprivileged user `tspages` (UID 10001) instead of
+  root. Existing volumes and bind mounts are owned by root and must be handed over once before
+  upgrading; see the Docker section of the configuration docs for the command.
+- The Docker image reports its release version (`tspages version`) instead of `dev`.
 - **Breaking:** environment variables now take precedence over `tspages.toml`. Previously a value
   in the config file silently shadowed the matching environment variable.
 - `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,

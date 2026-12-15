@@ -140,6 +140,15 @@ docker run -d \
   ghcr.io/radiergummi/tspages:latest -config /etc/tspages.toml
 ```
 
+The image runs as the unprivileged user `tspages` (UID 10001). New volumes get the right owner
+automatically. Bind mounts, and volumes created by earlier images (which ran as root), must be
+writable by UID 10001:
+
+```bash
+docker run --rm --user root -v tspages-state:/state -v tspages-data:/data \
+  --entrypoint chown ghcr.io/radiergummi/tspages:latest -R 10001:10001 /state /data
+```
+
 ## Local development
 
 To work on the admin frontend with hot reloading:
