@@ -1,4 +1,10 @@
-# tspages
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/logo-dark.svg">
+    <img src=".github/logo.svg" alt="" width="48" height="48" align="absmiddle">
+  </picture>
+  tspages
+</h1>
 
 > A lightweight static site hosting platform for your Tailscale network.
 

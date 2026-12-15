@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>tspages{{template "title" .}}</title>
     <link rel="stylesheet" href="{{asset "main.css"}}">
+    <link rel="icon" type="image/svg+xml" href="/assets/dist/favicon.svg">
+    <link rel="apple-touch-icon" href="/assets/dist/apple-touch-icon.png">
     <link rel="alternate" type="application/atom+xml" title="tspages deployments" href="/feed.atom">
     {{template "head-extra" .}}
     {{viteclient}}
@@ -53,7 +55,15 @@
     <header class="grid grid-cols-[auto_1fr_auto] items-center px-4 sm:px-8 h-13 bg-base-50 dark:bg-black select-none">
 
         <!-- region Logo -->
-        <a class="flex items-center gap-2.5 mr-4 sm:mr-8 shrink-0 no-underline" href="/sites">
+        <a class="flex items-center gap-2 mr-4 sm:mr-8 shrink-0 no-underline" href="/sites">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="436 134.5 416 416" class="size-7" aria-hidden="true" focusable="false">
+                <g class="fill-black dark:fill-base-200" fill-rule="evenodd">
+                <path d="M449 277 C484 269 516 239 541 206 L550 206 C547 225 544 250 544 274 H604 V294 H544 V418 C544 442 552 456 569 457 C575 457 580 455 583 453 C568 448 565 435 570 425 C576 411 592 407 603 416 C617 427 618 444 606 458 C592 474 571 479 548 479 C501 479 481 452 481 413 V294 H449 Z"/>
+                <rect x="642" y="273" width="197" height="47" rx="13" class="fill-blue-600 dark:fill-blue-400"/>
+                <rect x="637" y="355" width="202" height="28" rx="14"/>
+                <rect x="642" y="419" width="163" height="28" rx="14"/>
+                </g>
+            </svg>
             <span class="text-lg font-semibold text-black dark:text-base-200 tracking-tight">
                 tspages
             </span>
