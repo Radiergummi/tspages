@@ -878,8 +878,8 @@ func checkTrailingSlash(reqPath, mode string) (string, bool) {
 		}
 	}
 	if mode == "remove" {
-		if strings.HasSuffix(reqPath, "/") {
-			return strings.TrimSuffix(reqPath, "/"), true
+		if before, ok := strings.CutSuffix(reqPath, "/"); ok {
+			return before, true
 		}
 	}
 	return "", false

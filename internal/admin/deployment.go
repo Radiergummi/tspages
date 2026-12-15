@@ -191,15 +191,12 @@ func (h *DeploymentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page = totalPages
 	}
 	start := (page - 1) * deploymentsPageSize
-	end := start + deploymentsPageSize
-	if end > len(all) {
-		end = len(all)
-	}
+	end := min(start+deploymentsPageSize, len(all))
 	pageItems := all[start:end]
 
 	resp := DeploymentsResponse{
 		Deployments: pageItems,
-		Pager:       web.Pager{Page: page, TotalPages: totalPages, BaseURL: "/deployments"},
+		Page:        page, TotalPages: totalPages, BaseURL: "/deployments",
 	}
 
 	if web.WantsJSON(r) {
@@ -264,10 +261,7 @@ func (h *SiteDeploymentsHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		page = totalPages
 	}
 	start := (page - 1) * deploymentsPageSize
-	end := start + deploymentsPageSize
-	if end > len(deployments) {
-		end = len(deployments)
-	}
+	end := min(start+deploymentsPageSize, len(deployments))
 	pageItems := deployments[start:end]
 
 	if web.WantsJSON(r) {

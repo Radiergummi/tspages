@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -84,13 +85,7 @@ func (n *Notifier) Fire(event string, site string, cfg storage.SiteConfig, data 
 		return
 	}
 	if len(cfg.WebhookEvents) > 0 {
-		found := false
-		for _, ev := range cfg.WebhookEvents {
-			if ev == event {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(cfg.WebhookEvents, event)
 		if !found {
 			return
 		}

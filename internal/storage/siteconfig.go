@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -202,7 +203,7 @@ func (c SiteConfig) Validate() error {
 
 func extractParams(pattern string) map[string]bool {
 	params := make(map[string]bool)
-	for _, seg := range strings.Split(pattern, "/") {
+	for seg := range strings.SplitSeq(pattern, "/") {
 		if strings.HasPrefix(seg, ":") {
 			params[seg[1:]] = true
 		} else if seg == "*" {
@@ -399,16 +400,12 @@ func (c SiteConfig) Merge(defaults SiteConfig) SiteConfig {
 		merged.Headers = make(map[string]map[string]string)
 		for path, hdrs := range defaults.Headers {
 			inner := make(map[string]string, len(hdrs))
-			for k, v := range hdrs {
-				inner[k] = v
-			}
+			maps.Copy(inner, hdrs)
 			merged.Headers[path] = inner
 		}
 		for path, hdrs := range c.Headers {
 			inner := make(map[string]string, len(hdrs))
-			for k, v := range hdrs {
-				inner[k] = v
-			}
+			maps.Copy(inner, hdrs)
 			merged.Headers[path] = inner
 		}
 	}

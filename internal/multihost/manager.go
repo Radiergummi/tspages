@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -281,9 +282,7 @@ func (m *Manager) RunningCount() int {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	snapshot := make(map[string]*siteServer, len(m.servers))
-	for name, ss := range m.servers {
-		snapshot[name] = ss
-	}
+	maps.Copy(snapshot, m.servers)
 	m.servers = make(map[string]*siteServer)
 	m.mu.Unlock()
 

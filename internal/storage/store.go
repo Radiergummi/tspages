@@ -304,7 +304,7 @@ type DeploymentInfo struct {
 	Active          bool      `json:"active"`
 	Failed          bool      `json:"failed,omitempty"`
 	FailedReason    string    `json:"failed_reason,omitempty"`
-	CreatedAt       time.Time `json:"created_at,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 	CreatedBy       string    `json:"created_by,omitempty"`
 	CreatedByAvatar string    `json:"created_by_avatar,omitempty"`
 	SizeBytes       int64     `json:"size_bytes,omitempty"`

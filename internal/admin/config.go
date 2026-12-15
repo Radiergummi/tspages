@@ -20,8 +20,6 @@ func formBool(form map[string][]string, name string) bool {
 	return vals[len(vals)-1] == "true"
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 // region GET /sites/{site}/config
 
 type SiteConfigHandler struct {
@@ -116,12 +114,12 @@ func parseSiteConfigForm(r *http.Request) storage.SiteConfig {
 	}
 	formsEnabled := formBool(form, "forms")
 	return storage.SiteConfig{
-		Public:           boolPtr(formBool(form, "public")),
-		SPARouting:       boolPtr(formBool(form, "spa_routing")),
-		HTMLExtensions:   boolPtr(!formBool(form, "clean_urls")),
-		Analytics:        boolPtr(formBool(form, "analytics")),
-		DirectoryListing: boolPtr(formBool(form, "directory_listing")),
-		Forms:            &storage.FormsConfig{Enabled: boolPtr(formsEnabled)},
+		Public:           new(formBool(form, "public")),
+		SPARouting:       new(formBool(form, "spa_routing")),
+		HTMLExtensions:   new(!formBool(form, "clean_urls")),
+		Analytics:        new(formBool(form, "analytics")),
+		DirectoryListing: new(formBool(form, "directory_listing")),
+		Forms:            &storage.FormsConfig{Enabled: new(formsEnabled)},
 		IndexPage:        r.FormValue("index_page"),
 		NotFoundPage:     r.FormValue("not_found_page"),
 		TrailingSlash:    r.FormValue("trailing_slash"),

@@ -64,7 +64,7 @@ func setupRecorder(t *testing.T) *analytics.Recorder {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	db := openTestDBAt(t, dbPath, analytics.Migrations)
 	r := analytics.NewRecorder(db)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.Record(analytics.Event{
 			Timestamp: time.Now(),
 			Site:      "docs",

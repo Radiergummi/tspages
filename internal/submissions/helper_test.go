@@ -320,8 +320,8 @@ func TestComputeDateSummary_Empty(t *testing.T) {
 
 func TestComputeDateSummary_SingleDate(t *testing.T) {
 	views := []submissionView{
-		{Submission: Submission{CreatedAt: "2025-06-15T10:00:00Z"}},
-		{Submission: Submission{CreatedAt: "2025-06-15T14:00:00Z"}},
+		{CreatedAt: "2025-06-15T10:00:00Z"},
+		{CreatedAt: "2025-06-15T14:00:00Z"},
 	}
 	got := computeDateSummary(views)
 	if got != "Jun 15, 2025" {
@@ -331,8 +331,8 @@ func TestComputeDateSummary_SingleDate(t *testing.T) {
 
 func TestComputeDateSummary_SameYear(t *testing.T) {
 	views := []submissionView{
-		{Submission: Submission{CreatedAt: "2025-03-01T10:00:00Z"}},
-		{Submission: Submission{CreatedAt: "2025-06-15T14:00:00Z"}},
+		{CreatedAt: "2025-03-01T10:00:00Z"},
+		{CreatedAt: "2025-06-15T14:00:00Z"},
 	}
 	got := computeDateSummary(views)
 	want := "Mar 1\u200a\u2013\u200aJun 15, 2025"
@@ -343,8 +343,8 @@ func TestComputeDateSummary_SameYear(t *testing.T) {
 
 func TestComputeDateSummary_DifferentYears(t *testing.T) {
 	views := []submissionView{
-		{Submission: Submission{CreatedAt: "2024-12-01T10:00:00Z"}},
-		{Submission: Submission{CreatedAt: "2025-03-15T14:00:00Z"}},
+		{CreatedAt: "2024-12-01T10:00:00Z"},
+		{CreatedAt: "2025-03-15T14:00:00Z"},
 	}
 	got := computeDateSummary(views)
 	want := "Dec 1, 2024\u200a\u2013\u200aMar 15, 2025"

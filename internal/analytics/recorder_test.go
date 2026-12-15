@@ -62,7 +62,7 @@ func TestRecorder_MultipleEvents(t *testing.T) {
 	db := openTestDBAt(t, dbPath)
 	r := NewRecorder(db)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		r.Record(Event{
 			Timestamp: time.Now(),
 			Site:      "docs",

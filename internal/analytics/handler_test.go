@@ -44,7 +44,7 @@ func setupRecorder(t *testing.T) *Recorder {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	db := openTestDBAt(t, dbPath)
 	r := NewRecorder(db)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.Record(Event{
 			Timestamp: time.Now(), Site: "docs", Path: "/",
 			Status: 200, UserLogin: "alice@example.com", UserName: "Alice",
@@ -64,13 +64,13 @@ func setupMultiSiteRecorder(t *testing.T) *Recorder {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	db := openTestDBAt(t, dbPath)
 	r := NewRecorder(db)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.Record(Event{
 			Timestamp: time.Now(), Site: "docs", Path: "/",
 			Status: 200, UserLogin: "alice@example.com", UserName: "Alice",
 		})
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		r.Record(Event{
 			Timestamp: time.Now(), Site: "demo", Path: "/hello",
 			Status: 200, UserLogin: "bob@example.com", UserName: "Bob",
