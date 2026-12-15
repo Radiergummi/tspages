@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The admin UI shows the tspages logo in the header, and uses it as the browser tab icon and iOS
+  home-screen icon. The header logo and tab icon follow the system light/dark setting.
 - `TSPAGES_DEFAULTS_*` environment variables for the simple `[defaults]` settings (`public`,
   `spa_routing`, `html_extensions`, `analytics`, `directory_listing`, `index_page`,
   `not_found_page`, `trailing_slash`).

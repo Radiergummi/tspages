@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [tailwindcss()],
+  publicDir: resolve(import.meta.dirname, "web/admin/public"),
   server: {
     allowedHosts: true,
     strictPort: true,
