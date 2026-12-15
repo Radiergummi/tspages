@@ -201,7 +201,7 @@ func extractTar(r io.Reader, destDir string, maxBytes int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
+	defer root.Close() //nolint:errcheck // releases a directory handle; nothing to flush
 
 	tr := tar.NewReader(r)
 	var totalWritten int64
@@ -303,7 +303,7 @@ func ExtractZip(r io.ReaderAt, size int64, destDir string, maxBytes int64) (int6
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
+	defer root.Close() //nolint:errcheck // releases a directory handle; nothing to flush
 
 	var totalWritten int64
 	for _, f := range zr.File {
