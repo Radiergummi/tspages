@@ -20,7 +20,7 @@ state_dir = "/var/lib/tspages"                  # tsnet state directory (default
 auth_key = ""                                   # reusable, tagged key; or set TS_AUTHKEY env var
 capability = "tspages.mazetti.me/cap/pages"     # default; or set TSPAGES_CAPABILITY env
 tags = []                                       # tags advertised by all tspages servers (default: none;
-                                                 # required when using an OAuth secret)
+                                                # required when using an OAuth secret)
 
 [server]
 data_dir = "/data"         # site storage root (default: "./data")
@@ -75,7 +75,7 @@ that port, so `server.health_addr` in a config file has no effect there.
 | `TSPAGES_HOSTNAME`                   | `tailscale.hostname`         | Control plane tsnet hostname   |
 | `TSPAGES_STATE_DIR`                  | `tailscale.state_dir`        | tsnet state directory          |
 | `TSPAGES_CAPABILITY`                 | `tailscale.capability`       | Capability name for grants     |
-| `TSPAGES_TAGS`                   | `tailscale.tags`         | Comma-separated list   |
+| `TSPAGES_TAGS`                       | `tailscale.tags`             | Comma-separated tags           |
 | `TSPAGES_DATA_DIR`                   | `server.data_dir`            | Site storage root              |
 | `TSPAGES_MAX_UPLOAD_MB`              | `server.max_upload_mb`       | Max upload size in MB          |
 | `TSPAGES_MAX_SITES`                  | `server.max_sites`           | Max concurrent site servers    |

@@ -458,9 +458,9 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 
 // appendOAuthKeyDefaults appends safe query parameters to a bare
 // Tailscale OAuth client secret used as an auth key. tsnet's built-in
-// OAuth handling defaults to ephemeral nodes and non-pre-authorized
-// registration, both wrong for tspages' long-lived servers. Explicit
-// parameters in the secret are preserved untouched.
+// OAuth handling defaults to ephemeral nodes, which is wrong for
+// tspages' long-lived servers, so ephemeral=false is merged in unless
+// the secret sets ephemeral itself. Other parameters are kept.
 func appendOAuthKeyDefaults(authKey string) string {
 	if !strings.HasPrefix(authKey, oAuthClientSecretPrefix) {
 		return authKey

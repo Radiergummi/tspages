@@ -644,6 +644,7 @@ trailing_slash = "foo"
 		t.Errorf("error should mention trailing_slash: %v", err)
 	}
 }
+
 func TestLoad_Tags(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tspages.toml")
