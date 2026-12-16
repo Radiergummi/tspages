@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"tspages/internal/serve"
@@ -128,6 +129,11 @@ func (m *Manager) startServiceSite(site string) (*siteServer, error) {
 // ensureDefinition deletes the device of the site's former node, which holds
 // the name, then creates svc:<site>. Failures are logged and returned.
 func (m *Manager) ensureDefinition(site string) error {
+	if strings.EqualFold(site, m.controlHostname) {
+		err := fmt.Errorf("site %s has the control plane's name; rename the site or the control plane", site)
+		slog.Warn("not defining service", "component", "multihost", "site", site, "err", err)
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
 	rmErr := m.removeOldDevice(ctx, site)
 	cancel()

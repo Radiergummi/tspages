@@ -255,19 +255,20 @@ func run() error {
 	whoIsClient := tsadapter.New(lc)
 	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags)
 	mgr := multihost.New(multihost.ManagerConfig{
-		Store:       store,
-		StateDir:    cfg.Tailscale.StateDir,
-		AuthKey:     cfg.Tailscale.AuthKey,
-		Tags:        cfg.Tailscale.Tags,
-		DNSSuffix:   dnsSuffix,
-		Defaults:    cfg.Defaults,
-		MaxSites:    cfg.Server.MaxSites,
-		BuildStack:  buildStack,
-		Services:    cfg.Tailscale.Services,
-		Host:        multihost.NewTSNetHost(srv, lc),
-		HostWhoIs:   whoIsClient,
-		Definitions: definitions,
-		Devices:     devices,
+		Store:           store,
+		StateDir:        cfg.Tailscale.StateDir,
+		AuthKey:         cfg.Tailscale.AuthKey,
+		Tags:            cfg.Tailscale.Tags,
+		DNSSuffix:       dnsSuffix,
+		Defaults:        cfg.Defaults,
+		MaxSites:        cfg.Server.MaxSites,
+		BuildStack:      buildStack,
+		Services:        cfg.Tailscale.Services,
+		ControlHostname: cfg.Tailscale.Hostname,
+		Host:            multihost.NewTSNetHost(srv, lc),
+		HostWhoIs:       whoIsClient,
+		Definitions:     definitions,
+		Devices:         devices,
 	})
 	defer mgr.Close()
 

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"tspages/internal/tsservice"
+
 	"tailscale.com/ipn"
 )
 
@@ -175,7 +177,11 @@ func (m *Manager) releaseServiceNames() {
 	managed, err := m.definitions.ListManaged(ctx)
 	cancel()
 	if err != nil {
-		slog.Warn("listing service definitions failed", "component", "multihost", "err", err)
+		level := slog.LevelWarn
+		if len(sites) == 0 && errors.Is(err, tsservice.ErrMissingScope) {
+			level = slog.LevelDebug
+		}
+		slog.Log(context.Background(), level, "listing service definitions failed", "component", "multihost", "err", err)
 	}
 	for _, site := range slices.Compact(slices.Sorted(slices.Values(append(sites, managed...)))) {
 		m.deleteDefinition(site)

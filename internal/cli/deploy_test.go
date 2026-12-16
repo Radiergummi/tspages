@@ -237,12 +237,14 @@ func TestDeploy_EscapesSpecialCharsInFilename(t *testing.T) {
 
 func TestCLIDeploy_WarnsWhenNotServing(t *testing.T) {
 	tests := []struct {
-		hosting string
-		hint    string
+		hosting      string
+		hostingError string
+		hint         string
 	}{
-		{"pending", "approve it in the admin console"},
-		{"name-taken", "delete the device mysite in the admin console"},
-		{"error", "service limit reached"},
+		{"pending", "", "approve it in the admin console"},
+		{"name-taken", "creating svc:mysite: name held by a device", "creating svc:mysite: name held by a device"},
+		{"error", "site mysite has the control plane's name; rename the site or the control plane", "site mysite has the control plane's name"},
+		{"unknown", "", "couldn't confirm that svc:mysite is approved yet; check the site page"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.hosting, func(t *testing.T) {
@@ -252,7 +254,7 @@ func TestCLIDeploy_WarnsWhenNotServing(t *testing.T) {
 					"deployment_id": "test-123",
 					"site":          "mysite",
 					"hosting":       tt.hosting,
-					"hosting_error": "service limit reached",
+					"hosting_error": tt.hostingError,
 				})
 			}))
 			defer srv.Close()

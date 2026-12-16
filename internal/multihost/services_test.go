@@ -137,6 +137,7 @@ type fakeDefs struct {
 	ev        *events
 	ensureErr error
 	deleteErr error
+	listErr   error
 	managed   []string
 
 	mu          sync.Mutex
@@ -157,7 +158,7 @@ func (d *fakeDefs) Delete(_ context.Context, site string) error {
 
 func (d *fakeDefs) ListManaged(context.Context) ([]string, error) {
 	d.ev.add("list")
-	return d.managed, nil
+	return d.managed, d.listErr
 }
 
 func (d *fakeDefs) Approval(_ context.Context, site, _ string) (tsservice.Approval, error) {
@@ -688,5 +689,28 @@ func TestFlip_DropsApprovalCache(t *testing.T) {
 	f.m.approvalMu.Unlock()
 	if ok {
 		t.Error("approval cache entry survived the flip to a node")
+	}
+}
+
+func TestServiceSite_ControlPlaneName(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.m.controlHostname = "docs"
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if n := countOf(f.ev.all(), "ensure docs"); n != 0 {
+		t.Errorf("Ensure called %d times, want 0", n)
+	}
+	want := "site docs has the control plane's name; rename the site or the control plane"
+	if got := f.m.ServiceError("docs"); got != want {
+		t.Errorf("ServiceError = %q, want %q", got, want)
+	}
+	if got := f.m.ServiceStatus("docs"); got != "error" {
+		t.Errorf("ServiceStatus = %q, want error", got)
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("marker written although no service was defined")
 	}
 }

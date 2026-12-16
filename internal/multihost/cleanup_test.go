@@ -646,3 +646,53 @@ func TestModeOff_NoMarkers(t *testing.T) {
 		t.Error("site not running")
 	}
 }
+
+func TestStart_PublicSiteWithMarker_DeletesDefinitionFirst(t *testing.T) {
+	f := newServicesFixture(t, true, true)
+	f.useNodeFake()
+	markFile(t, f, "docs")
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if evs := f.ev.all(); !before(evs, "delete docs", "start node docs") {
+		t.Errorf("events = %v, want definition deleted before the node starts", evs)
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("service marker still exists")
+	}
+}
+
+func TestModeOff_MissingScopeWithoutMarkers_LogsDebug(t *testing.T) {
+	scopeErr := fmt.Errorf("listing services: %w \"services\"", tsservice.ErrMissingScope)
+
+	t.Run("no markers", func(t *testing.T) {
+		logs := captureLogs(t)
+		f := newServicesFixture(t, false, false)
+		f.useNodeFake()
+		f.defs.listErr = scopeErr
+
+		if err := f.m.StartExistingSites(); err != nil {
+			t.Fatal(err)
+		}
+		if l := logs.String(); strings.Contains(l, "level=WARN") {
+			t.Errorf("missing scope without markers logged a warning: %s", l)
+		}
+	})
+
+	t.Run("with marker", func(t *testing.T) {
+		logs := captureLogs(t)
+		f := newServicesFixture(t, false, false)
+		f.useNodeFake()
+		f.defs.listErr = scopeErr
+		markFile(t, f, "docs")
+
+		if err := f.m.StartExistingSites(); err != nil {
+			t.Fatal(err)
+		}
+		if l := logs.String(); !strings.Contains(l, "level=WARN msg=\"listing service definitions failed\"") {
+			t.Errorf("missing scope with a marker not warned: %s", l)
+		}
+	})
+}

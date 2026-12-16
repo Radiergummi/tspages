@@ -131,8 +131,8 @@ func Deploy(args []string) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Deployed %s (%s)\n", result.Site, result.DeploymentID)
-	if hint := hostingHint(site, result.Hosting, result.HostingError); hint != "" {
-		fmt.Fprintf(os.Stderr, "Warning: svc:%s is not serving traffic yet; %s\n", site, hint)
+	if warning := hostingWarning(site, result.Hosting, result.HostingError); warning != "" {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
 	}
 	if result.URL != "" {
 		fmt.Println(result.URL)
@@ -140,19 +140,20 @@ func Deploy(args []string) error {
 	return nil
 }
 
-// hostingHint returns what to do when a site's Tailscale Service isn't
-// serving, or "" when nothing is wrong.
-func hostingHint(site, hosting, hostingError string) string {
+// hostingWarning returns what is wrong with a site's Tailscale Service and
+// what to do about it, or "" when nothing is wrong.
+func hostingWarning(site, hosting, hostingError string) string {
+	notServing := "svc:" + site + " is not serving traffic yet; "
 	switch hosting {
 	case "pending":
-		return "approve it in the admin console"
-	case "name-taken":
-		return "delete the device " + site + " in the admin console"
-	case "error":
+		return notServing + "approve it in the admin console"
+	case "name-taken", "error":
 		if hostingError != "" {
-			return "creating the service failed: " + hostingError
+			return notServing + hostingError
 		}
-		return "see the site's status in the admin UI"
+		return notServing + "see the site's status in the admin UI"
+	case "unknown":
+		return "couldn't confirm that svc:" + site + " is approved yet; check the site page"
 	}
 	return ""
 }

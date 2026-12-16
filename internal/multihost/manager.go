@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -79,12 +80,13 @@ type ManagerConfig struct {
 	MaxSites   int
 	BuildStack BuildStack
 
-	Services    bool
-	Host        ServiceHost
-	HostWhoIs   auth.WhoIsClient
-	Definitions tsservice.Definitions // nil without API access
-	Devices     tsservice.Devices     // nil without API access
-	APITimeout  time.Duration         // 0 means 15s
+	Services        bool
+	ControlHostname string // the control plane's hostname, which no service site may take
+	Host            ServiceHost
+	HostWhoIs       auth.WhoIsClient
+	Definitions     tsservice.Definitions // nil without API access
+	Devices         tsservice.Devices     // nil without API access
+	APITimeout      time.Duration         // 0 means 15s
 }
 
 // Manager tracks per-site tsnet servers.
@@ -100,12 +102,13 @@ type Manager struct {
 	startSite  siteStarter
 	startNode  siteStarter
 
-	services    bool
-	host        ServiceHost
-	hostWhoIs   auth.WhoIsClient
-	definitions tsservice.Definitions
-	devices     tsservice.Devices
-	apiTimeout  time.Duration
+	services        bool
+	controlHostname string
+	host            ServiceHost
+	hostWhoIs       auth.WhoIsClient
+	definitions     tsservice.Definitions
+	devices         tsservice.Devices
+	apiTimeout      time.Duration
 
 	now func() time.Time
 
@@ -131,14 +134,15 @@ func New(cfg ManagerConfig) *Manager {
 		servers:    make(map[string]*siteServer),
 		starting:   make(map[string]chan struct{}),
 
-		services:    cfg.Services,
-		host:        cfg.Host,
-		hostWhoIs:   cfg.HostWhoIs,
-		definitions: cfg.Definitions,
-		devices:     cfg.Devices,
-		apiTimeout:  cfg.APITimeout,
+		services:        cfg.Services,
+		controlHostname: cfg.ControlHostname,
+		host:            cfg.Host,
+		hostWhoIs:       cfg.HostWhoIs,
+		definitions:     cfg.Definitions,
+		devices:         cfg.Devices,
+		apiTimeout:      cfg.APITimeout,
 
-		now:       time.Now,
+		now:        time.Now,
 		approvals:  make(map[string]approvalEntry),
 		refreshing: make(map[string]bool),
 	}
@@ -238,6 +242,11 @@ func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
 	public := merged.Public != nil && *merged.Public
 	if m.services && !public {
 		return m.startServiceSite(site)
+	}
+	if m.services {
+		if _, err := os.Stat(m.markerPath(site)); err == nil {
+			m.deleteDefinition(site)
+		}
 	}
 	return m.startNode(site)
 }
