@@ -166,11 +166,13 @@ func status(err error) int {
 
 // lookup returns svc:<site>, or nil when it doesn't exist, and fails with
 // ErrForeign when it exists without this instance's comment. A 404 counts as
-// missing; the caller's next call tells a missing service from a missing scope.
+// missing; the caller's next call tells a missing service from a missing
+// scope. So does a 400, which the API answers while a device holds the name
+// ("name exists but is not a service"); creating the service then answers 409.
 func (a *definitions) lookup(ctx context.Context, site string) (*tailscale.Service, error) {
 	svc, err := a.client.Services().Get(ctx, ServiceName(site))
 	switch {
-	case status(err) == http.StatusNotFound:
+	case status(err) == http.StatusNotFound, status(err) == http.StatusBadRequest:
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf("reading %s: %w", ServiceName(site), err)

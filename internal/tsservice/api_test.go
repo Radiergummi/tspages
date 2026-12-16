@@ -539,3 +539,22 @@ func TestManagedComment_TellsInstancesWithOneHostnameApart(t *testing.T) {
 		t.Error("two control planes with the same hostname share a comment")
 	}
 }
+
+// Seen on a real tailnet: while a device holds the name, reading svc:<name>
+// answers 400 "name exists but is not a service", and creating it answers 409.
+func TestEnsure_NameHeldByDevice(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"message":"name exists but is not a service"}`))
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"message":"conflict"}`))
+	})
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Ensure(context.Background(), "docs"); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("err = %v, want ErrNameTaken", err)
+	}
+}
