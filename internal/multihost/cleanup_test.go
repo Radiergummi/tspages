@@ -462,3 +462,99 @@ func TestStartExisting_MaxSitesLeavesNoDefinition(t *testing.T) {
 		}
 	}
 }
+
+func markFile(t *testing.T, f *servicesFixture, site string) {
+	t.Helper()
+	if err := f.m.markService(site); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModeOff_WithAPI_DeletesManagedDefinitions(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+	if err := f.store.CreateSite("blog"); err != nil {
+		t.Fatal(err)
+	}
+	f.defs.managed = []string{"docs"}
+	markFile(t, f, "blog")
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	evs := f.ev.all()
+	for _, site := range []string{"docs", "blog"} {
+		if !before(evs, "delete "+site, "start node docs") || !before(evs, "delete "+site, "start node blog") {
+			t.Errorf("events = %v, want delete %s before any node starts", evs, site)
+		}
+		if exists(f.m.markerPath(site)) {
+			t.Errorf("marker of %s remains", site)
+		}
+		if !f.m.IsRunning(site) {
+			t.Errorf("site %s not running", site)
+		}
+	}
+}
+
+func TestModeOff_NoAPI_RefusesMarkedSite(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+	f.m.definitions = nil
+	if err := f.store.CreateSite("blog"); err != nil {
+		t.Fatal(err)
+	}
+	markFile(t, f, "docs")
+
+	err := f.m.EnsureServer("docs")
+
+	if !errors.Is(err, ErrServiceHoldsName) {
+		t.Fatalf("err = %v, want ErrServiceHoldsName", err)
+	}
+	if !strings.Contains(err.Error(), "svc:docs") || !strings.Contains(err.Error(), f.m.markerPath("docs")) {
+		t.Errorf("err = %q, want it to name svc:docs and the marker", err)
+	}
+	if err := f.m.EnsureServer("blog"); err != nil {
+		t.Errorf("unmarked site: %v", err)
+	}
+	if f.m.IsRunning("docs") || !f.m.IsRunning("blog") {
+		t.Error("want docs refused and blog running")
+	}
+}
+
+func TestModeOff_APIError_KeepsMarkers(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+	f.defs.deleteErr = errors.New("boom")
+	markFile(t, f, "docs")
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !exists(f.m.markerPath("docs")) {
+		t.Error("marker removed although Delete failed")
+	}
+	if f.m.IsRunning("docs") {
+		t.Error("site started although its service still holds the name")
+	}
+	if err := f.m.EnsureServer("docs"); !errors.Is(err, ErrServiceHoldsName) {
+		t.Errorf("err = %v, want ErrServiceHoldsName", err)
+	}
+}
+
+func TestModeOff_NoMarkers(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	if evs := f.ev.all(); countOf(evs, "list") != 1 || countOf(evs, "delete docs") != 0 || len(evs) != 2 {
+		t.Errorf("events = %v, want one list and the node start", evs)
+	}
+	if !f.m.IsRunning("docs") {
+		t.Error("site not running")
+	}
+}

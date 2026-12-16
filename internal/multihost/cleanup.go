@@ -7,8 +7,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+// ErrServiceHoldsName means a service defined while services mode was on still
+// holds the site's name, so a node would come up under a different name.
+var ErrServiceHoldsName = errors.New("a tspages service holds the site's name")
 
 func (m *Manager) nodeDir(site string) string {
 	return filepath.Join(m.stateDir, "sites", site)
@@ -126,4 +131,39 @@ func (m *Manager) retire(site string, old *siteServer) {
 	if old.isService {
 		m.deleteDefinition(site)
 	}
+}
+
+// releaseServiceNames deletes the definitions of sites that were served as
+// services, when services mode is off. Sites whose definition remains keep
+// their marker and are refused by EnsureServer.
+func (m *Manager) releaseServiceNames() {
+	if m.services || m.definitions == nil {
+		return
+	}
+	sites, err := m.markedServices()
+	if err != nil {
+		slog.Warn("reading service markers failed", "component", "multihost", "err", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+	managed, err := m.definitions.ListManaged(ctx)
+	cancel()
+	if err != nil {
+		slog.Warn("listing service definitions failed", "component", "multihost", "err", err)
+	}
+	for _, site := range slices.Compact(slices.Sorted(slices.Values(append(sites, managed...)))) {
+		m.deleteDefinition(site)
+	}
+}
+
+// checkNameFree fails when services mode is off but a service still holds the
+// site's name.
+func (m *Manager) checkNameFree(site string) error {
+	if m.services {
+		return nil
+	}
+	if _, err := os.Stat(m.markerPath(site)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("svc:%s still holds the site's name; delete it in the Tailscale admin console, then remove %s: %w",
+		site, m.markerPath(site), ErrServiceHoldsName)
 }

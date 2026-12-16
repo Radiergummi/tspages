@@ -137,6 +137,7 @@ type fakeDefs struct {
 	ev        *events
 	ensureErr error
 	deleteErr error
+	managed   []string
 }
 
 func (d *fakeDefs) Ensure(_ context.Context, site string) error {
@@ -151,7 +152,7 @@ func (d *fakeDefs) Delete(_ context.Context, site string) error {
 
 func (d *fakeDefs) ListManaged(context.Context) ([]string, error) {
 	d.ev.add("list")
-	return nil, nil
+	return d.managed, nil
 }
 
 func (d *fakeDefs) Approval(_ context.Context, site, _ string) (tsservice.Approval, error) {

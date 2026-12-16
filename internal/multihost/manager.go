@@ -144,6 +144,9 @@ func New(cfg ManagerConfig) *Manager {
 // If the site's public status has changed since it was started, the old server
 // is stopped and a new one is started with the correct listener type.
 func (m *Manager) EnsureServer(site string) error {
+	if err := m.checkNameFree(site); err != nil {
+		return err
+	}
 	m.mu.Lock()
 
 	// If another goroutine is already starting this site, wait for it.
@@ -320,6 +323,7 @@ func (m *Manager) StartExistingSites() error {
 	if err != nil {
 		return fmt.Errorf("listing sites: %w", err)
 	}
+	m.releaseServiceNames()
 	limit := 1
 	if m.services {
 		limit = 4
