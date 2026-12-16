@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- In services mode, the site page, the site health endpoint, the deploy response and
-  `tspages deploy` show whether a private site's Tailscale Service is approved, still pending
-  approval, blocked by an old device holding the name, or failed.
+- Private sites can be hosted as Tailscale Services on the control plane device
+  (`tailscale.services` or `TSPAGES_SERVICES`), so the tailnet holds one device instead of one per
+  site. Public sites keep their own device, and Tailscale's default limit is 10 services per
+  tailnet. In this mode, the site page, the site health endpoint, the deploy response and
+  `tspages deploy` show whether a site's service is approved, pending approval, blocked by an old
+  device holding the name, or failed. See the configuration docs ("Services mode").
 
 ## [0.8.0] - 2026-12-16
 
