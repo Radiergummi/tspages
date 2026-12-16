@@ -2,6 +2,7 @@ package multihost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,13 +17,16 @@ import (
 
 	"tspages/internal/storage"
 	"tspages/internal/tsservice"
+
+	"tailscale.com/ipn"
+	ipnstore "tailscale.com/ipn/store"
+	"tailscale.com/tailcfg"
 )
 
 type fakeDevices struct {
-	ev     *events
-	findID string
-	found  bool
-	block  bool // Delete waits for its context to end
+	ev        *events
+	block     bool // Delete waits for its context to end
+	deleteErr error
 
 	mu    sync.Mutex
 	calls int
@@ -47,13 +51,7 @@ func (d *fakeDevices) Delete(ctx context.Context, nodeID string) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	return nil
-}
-
-func (d *fakeDevices) Find(_ context.Context, name string, tags []string) (string, bool, error) {
-	d.count()
-	d.ev.add(fmt.Sprintf("find %s %v", name, tags))
-	return d.findID, d.found, nil
+	return d.deleteErr
 }
 
 // useNodeFake makes node sites report their public flag and log closing.
@@ -85,7 +83,9 @@ func setPublic(t *testing.T, store *storage.Store, site, id string, public bool)
 	}
 }
 
-func writeNodeID(t *testing.T, stateDir, site, id string) {
+// writeState writes the site's tsnet state with one profile logged in as
+// node id. An empty id leaves the state directory without a state file.
+func writeState(t *testing.T, stateDir, site, id string) {
 	t.Helper()
 	dir := filepath.Join(stateDir, "sites", site)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -94,8 +94,33 @@ func writeNodeID(t *testing.T, stateDir, site, id string) {
 	if id == "" {
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, "node-id"), []byte(id), 0o600); err != nil {
+	writeProfiles(t, dir, "profile-a", ipn.LoginProfile{ID: "a", Key: "profile-a", NodeID: tailcfg.StableNodeID(id)})
+}
+
+// writeProfiles writes dir/tailscaled.state through tsnet's own FileStore.
+func writeProfiles(t *testing.T, dir string, current ipn.StateKey, profiles ...ipn.LoginProfile) {
+	t.Helper()
+	st, err := ipnstore.NewFileStore(t.Logf, filepath.Join(dir, "tailscaled.state"))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(profiles) > 0 {
+		known := make(map[ipn.ProfileID]ipn.LoginProfile)
+		for _, p := range profiles {
+			known[p.ID] = p
+		}
+		b, err := json.Marshal(known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteState(ipn.KnownProfilesStateKey, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if current != "" {
+		if err := st.WriteState(ipn.CurrentProfileStateKey, []byte(current)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -157,7 +182,7 @@ func TestFlip_PublicToPrivate_DeletesOldDevice(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	writeNodeID(t, f.m.stateDir, "docs", "n9")
+	writeState(t, f.m.stateDir, "docs", "n9")
 
 	setPublic(t, f.store, "docs", "d2", false)
 	if err := f.m.EnsureServer("docs"); err != nil {
@@ -179,18 +204,45 @@ func TestFlip_PublicToPrivate_DeletesOldDevice(t *testing.T) {
 	}
 }
 
-func TestRemoveOldDevice_FallsBackToFind(t *testing.T) {
-	t.Run("found", func(t *testing.T) {
+func TestSiteNodeID(t *testing.T) {
+	a := ipn.LoginProfile{ID: "a", Key: "profile-a", NodeID: "nA"}
+	b := ipn.LoginProfile{ID: "b", Key: "profile-b", NodeID: "nB"}
+	tests := []struct {
+		name  string
+		write func(dir string)
+		want  string
+	}{
+		{"no state file", func(string) {}, ""},
+		{"no profile", func(dir string) { writeProfiles(t, dir, "") }, ""},
+		{"empty node ID", func(dir string) { writeProfiles(t, dir, "profile-a", ipn.LoginProfile{ID: "a", Key: "profile-a"}) }, ""},
+		{"only profile", func(dir string) { writeProfiles(t, dir, "", a) }, "nA"},
+		{"current profile", func(dir string) { writeProfiles(t, dir, "profile-b", a, b) }, "nB"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.write(dir)
+			got, err := siteNodeID(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("siteNodeID = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoveOldDevice_UsesStateFile(t *testing.T) {
+	t.Run("logged in", func(t *testing.T) {
 		f := newServicesFixture(t, true, false)
-		f.devs.findID, f.devs.found = "nX", true
-		writeNodeID(t, f.m.stateDir, "docs", "")
+		writeState(t, f.m.stateDir, "docs", "nX")
 
 		if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
 			t.Fatalf("removeOldDevice: %v", err)
 		}
 
-		want := []string{"find docs." + testSuffix + " [tag:pages]", "delete device nX"}
-		if got := f.ev.all(); !slices.Equal(got, want) {
+		if got, want := f.ev.all(), []string{"delete device nX"}; !slices.Equal(got, want) {
 			t.Errorf("events = %v, want %v", got, want)
 		}
 		if exists(filepath.Join(f.m.stateDir, "sites", "docs")) {
@@ -198,23 +250,27 @@ func TestRemoveOldDevice_FallsBackToFind(t *testing.T) {
 		}
 	})
 
-	t.Run("not found", func(t *testing.T) {
-		logs := captureLogs(t)
-		f := newServicesFixture(t, true, false)
-		writeNodeID(t, f.m.stateDir, "docs", "")
+	for name, write := range map[string]func(dir string){
+		"no state file": func(string) {},
+		"no profile":    func(dir string) { writeProfiles(t, dir, "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newServicesFixture(t, true, false)
+			dir := filepath.Join(f.m.stateDir, "sites", "docs")
+			writeState(t, f.m.stateDir, "docs", "")
+			write(dir)
 
-		if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
-			t.Fatalf("removeOldDevice: %v", err)
-		}
-
-		want := []string{"find docs." + testSuffix + " [tag:pages]"}
-		if got := f.ev.all(); !slices.Equal(got, want) {
-			t.Errorf("events = %v, want %v", got, want)
-		}
-		if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "docs."+testSuffix) {
-			t.Errorf("no warning naming the device: %s", l)
-		}
-	})
+			if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+				t.Fatalf("removeOldDevice: %v", err)
+			}
+			if n := f.devs.callCount(); n != 0 {
+				t.Errorf("devices API called %d times, want 0", n)
+			}
+			if exists(dir) {
+				t.Error("state dir still exists")
+			}
+		})
+	}
 
 	t.Run("no state dir", func(t *testing.T) {
 		f := newServicesFixture(t, true, false)
@@ -228,11 +284,43 @@ func TestRemoveOldDevice_FallsBackToFind(t *testing.T) {
 	})
 }
 
+func TestRemoveOldDevice_NeverDeletesControlPlane(t *testing.T) {
+	logs := captureLogs(t)
+	f := newServicesFixture(t, true, false)
+	writeState(t, f.m.stateDir, "docs", "nHost")
+
+	if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+		t.Fatalf("removeOldDevice: %v", err)
+	}
+
+	if n := f.devs.callCount(); n != 0 {
+		t.Errorf("devices API called %d times, want 0", n)
+	}
+	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "nHost") {
+		t.Errorf("no warning naming the node: %s", l)
+	}
+}
+
+func TestRemoveOldDevice_DeleteFailsKeepsState(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.devs.deleteErr = fmt.Errorf("deleting: %w", tsservice.ErrMissingScope)
+	writeState(t, f.m.stateDir, "docs", "n9")
+
+	err := f.m.removeOldDevice(context.Background(), "docs")
+
+	if !errors.Is(err, tsservice.ErrMissingScope) {
+		t.Errorf("err = %v, want ErrMissingScope", err)
+	}
+	if !exists(filepath.Join(f.m.stateDir, "sites", "docs", "tailscaled.state")) {
+		t.Error("state file removed although the device may remain")
+	}
+}
+
 func TestRemoveOldDevice_NoDevicesAPI(t *testing.T) {
 	f := newServicesFixture(t, true, false)
 	f.m.devices = nil
 	f.defs.ensureErr = fmt.Errorf("ensure svc:docs: %w", tsservice.ErrNameTaken)
-	writeNodeID(t, f.m.stateDir, "docs", "n9")
+	writeState(t, f.m.stateDir, "docs", "n9")
 
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatalf("EnsureServer: %v", err)
@@ -287,7 +375,7 @@ func TestFlip_RoundTrip(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	writeNodeID(t, f.m.stateDir, "docs", "n9")
+	writeState(t, f.m.stateDir, "docs", "n9")
 
 	setPublic(t, f.store, "docs", "d2", false)
 	if err := f.m.EnsureServer("docs"); err != nil {
@@ -360,7 +448,7 @@ func TestStopServer_ServiceSite_DeletesDefinition(t *testing.T) {
 
 func TestStartExisting_MigratesOldNodes(t *testing.T) {
 	f := newServicesFixture(t, true, false)
-	writeNodeID(t, f.m.stateDir, "docs", "n9")
+	writeState(t, f.m.stateDir, "docs", "n9")
 
 	if err := f.m.StartExistingSites(); err != nil {
 		t.Fatal(err)
@@ -386,8 +474,8 @@ func TestStartExisting_HungAPIDoesNotBlockOtherSites(t *testing.T) {
 	if err := f.store.CreateSite("blog"); err != nil {
 		t.Fatal(err)
 	}
-	writeNodeID(t, f.m.stateDir, "docs", "n1")
-	writeNodeID(t, f.m.stateDir, "blog", "n2")
+	writeState(t, f.m.stateDir, "docs", "n1")
+	writeState(t, f.m.stateDir, "blog", "n2")
 
 	start := time.Now()
 	if err := f.m.StartExistingSites(); err != nil {
@@ -406,7 +494,7 @@ func TestStartExisting_HungAPIDoesNotBlockOtherSites(t *testing.T) {
 
 func TestStartExisting_SecondRunNoDeletes(t *testing.T) {
 	f := newServicesFixture(t, true, false)
-	writeNodeID(t, f.m.stateDir, "docs", "n9")
+	writeState(t, f.m.stateDir, "docs", "n9")
 	if err := f.m.StartExistingSites(); err != nil {
 		t.Fatal(err)
 	}

@@ -261,15 +261,6 @@ func (m *Manager) startNodeSite(site string) (*siteServer, error) {
 		srv.Close() //nolint:errcheck // cleanup on error path
 		return nil, fmt.Errorf("listen for site %q: %w", site, err)
 	}
-	if m.services {
-		ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
-		if st, err := lc.StatusWithoutPeers(ctx); err != nil || st.Self == nil || st.Self.ID == "" {
-			slog.Warn("reading node ID failed", "component", "multihost", "site", site, "err", err)
-		} else {
-			m.writeNodeID(site, string(st.Self.ID))
-		}
-		cancel()
-	}
 
 	httpSrv := web.NewServer(h)
 	go func() {

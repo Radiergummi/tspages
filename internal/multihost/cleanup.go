@@ -2,13 +2,15 @@ package multihost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+
+	"tailscale.com/ipn"
 )
 
 // ErrServiceHoldsName means a service defined while services mode was on still
@@ -19,50 +21,71 @@ func (m *Manager) nodeDir(site string) string {
 	return filepath.Join(m.stateDir, "sites", site)
 }
 
-// writeNodeID records the site node's ID, so the device can be deleted when
-// the site becomes a service.
-func (m *Manager) writeNodeID(site, id string) {
-	if err := os.WriteFile(filepath.Join(m.nodeDir(site), "node-id"), []byte(id), 0o600); err != nil {
-		slog.Warn("recording node ID failed", "component", "multihost", "site", site, "err", err)
+// siteNodeID returns the StableNodeID that the site's tsnet state in dir is
+// logged in as, or "" when it never logged in. The state is tsnet's FileStore:
+// a JSON map of state keys whose _profiles entry holds the login profiles and
+// whose _current-profile entry names the current one by key.
+func siteNodeID(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tailscaled.state"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	var state map[ipn.StateKey][]byte
+	if err := json.Unmarshal(data, &state); err != nil {
+		return "", err
+	}
+	var profiles map[ipn.ProfileID]ipn.LoginProfile
+	if b := state[ipn.KnownProfilesStateKey]; len(b) > 0 {
+		if err := json.Unmarshal(b, &profiles); err != nil {
+			return "", err
+		}
+	}
+	current := ipn.StateKey(state[ipn.CurrentProfileStateKey])
+	for _, p := range profiles {
+		if len(profiles) == 1 || p.Key == current {
+			return string(p.NodeID), nil
+		}
+	}
+	return "", nil
 }
 
 // removeOldDevice deletes the device of the site's former node and its state
-// directory, freeing the name for svc:<site>. Only the device recorded in
-// node-id, or else the one named <site>.<suffix> tagged only with the
-// configured tags, is deleted.
+// directory, freeing the name for svc:<site>. The device is identified only by
+// the node ID in the site's own tsnet state; without one, no device exists.
+// The state directory stays when the device can't be deleted, since it holds
+// the only record of the device's ID.
 func (m *Manager) removeOldDevice(ctx context.Context, site string) error {
 	dir := m.nodeDir(site)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	name := site + "." + m.dnsSuffix
-	if m.devices == nil {
-		return fmt.Errorf("device %s may still hold the name; delete it in the admin console", name)
-	}
-
-	data, err := os.ReadFile(filepath.Join(dir, "node-id"))
-	id := strings.TrimSpace(string(data))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("reading node ID of %s: %w", name, err)
+	id, err := siteNodeID(dir)
+	if err != nil {
+		return fmt.Errorf("reading node ID of %s from %s: %w", name, dir, err)
 	}
 	if id == "" {
-		var found bool
-		id, found, err = m.devices.Find(ctx, name, m.tags)
-		if err != nil {
-			return fmt.Errorf("finding device %s: %w", name, err)
-		}
-		if !found {
-			slog.Warn("no device tagged only with tspages' tags found; not deleting any",
-				"component", "multihost", "site", site, "device", name, "tags", m.tags)
-		}
+		return os.RemoveAll(dir)
 	}
-	if id != "" {
-		if err := m.devices.Delete(ctx, id); err != nil {
-			return fmt.Errorf("deleting device %s (%s); delete it in the admin console: %w", name, id, err)
-		}
-		slog.Info("deleted old site device", "component", "multihost", "site", site, "device", name, "node", id)
+	if m.devices == nil {
+		return fmt.Errorf("device %s (%s) may still hold the name; delete it in the admin console", name, id)
 	}
+	hostID, err := m.host.NodeID(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the control plane's node ID: %w", err)
+	}
+	if id == hostID {
+		slog.Warn("site state holds the control plane's node ID; not deleting it",
+			"component", "multihost", "site", site, "node", id, "dir", dir)
+		return nil
+	}
+	if err := m.devices.Delete(ctx, id); err != nil {
+		return fmt.Errorf("deleting device %s (%s); delete it in the admin console: %w", name, id, err)
+	}
+	slog.Info("deleted old site device", "component", "multihost", "site", site, "device", name, "node", id)
 	return os.RemoveAll(dir)
 }
 

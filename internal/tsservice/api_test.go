@@ -105,6 +105,10 @@ func TestNewAPI_StripsTsnetQuery(t *testing.T) {
 
 func TestNewAPI_SeparateScopes(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/v2/device/n1" {
+			reply(http.StatusNotFound)(w, r)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/devices") && !strings.Contains(r.URL.Path, "vip-services") {
 			writeJSON(w, map[string]any{"devices": []any{}})
 			return
@@ -124,9 +128,6 @@ func TestNewAPI_SeparateScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := defs.Delete(ctx, "docs"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := devs.Find(ctx, "docs.t.ts.net", []string{"tag:pages"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := devs.Delete(ctx, "n1"); err != nil {
@@ -192,11 +193,42 @@ func TestEnsure_404MeansMissingScope(t *testing.T) {
 	}
 }
 
-func TestDelete_NotFoundIsNil(t *testing.T) {
-	f := newFakeAPI(t, reply(http.StatusNotFound))
-	_, devs := f.api(t, "tag:pages")
-	if err := devs.Delete(context.Background(), "n1"); err != nil {
-		t.Errorf("Devices.Delete = %v, want nil", err)
+func TestDevicesDelete_NotFoundConfirmedByList(t *testing.T) {
+	tests := []struct {
+		name      string
+		listCode  int
+		wantErr   bool
+		wantScope bool
+	}{
+		{"list ok means gone", http.StatusOK, false, false},
+		{"list 404 means missing scope", http.StatusNotFound, true, true},
+		{"list 403 means missing scope", http.StatusForbidden, true, true},
+		{"list 500 is an error", http.StatusInternalServerError, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodDelete:
+					reply(http.StatusNotFound)(w, r)
+				case tt.listCode == http.StatusOK:
+					writeJSON(w, map[string]any{"devices": []any{}})
+				default:
+					reply(tt.listCode)(w, r)
+				}
+			})
+			_, devs := f.api(t, "tag:pages")
+			err := devs.Delete(context.Background(), "n1")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			if errors.Is(err, ErrMissingScope) != tt.wantScope {
+				t.Errorf("errors.Is(ErrMissingScope) = %v, want %v (err %v)", !tt.wantScope, tt.wantScope, err)
+			}
+			if f.callScopes["GET /api/v2/tailnet/-/devices"] == "" {
+				t.Error("404 not confirmed with a devices list call")
+			}
+		})
 	}
 }
 
@@ -205,9 +237,6 @@ func TestDevices_403MeansMissingScope(t *testing.T) {
 	_, devs := f.api(t, "tag:pages")
 	if err := devs.Delete(context.Background(), "n1"); !errors.Is(err, ErrMissingScope) {
 		t.Errorf("Delete err = %v, want ErrMissingScope", err)
-	}
-	if _, _, err := devs.Find(context.Background(), "docs.t.ts.net", []string{"tag:pages"}); !errors.Is(err, ErrMissingScope) {
-		t.Errorf("Find err = %v, want ErrMissingScope", err)
 	}
 }
 
@@ -255,26 +284,6 @@ func TestApproval(t *testing.T) {
 				t.Errorf("Approval = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestFind_RequiresNameAndTags(t *testing.T) {
-	f := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"devices": []map[string]any{
-			{"id": "1", "nodeId": "nA", "name": "docs.t.ts.net.", "tags": []string{"tag:pages"}},
-			{"id": "2", "nodeId": "nB", "name": "docs.t.ts.net", "tags": []string{"tag:other"}},
-			{"id": "3", "nodeId": "nC", "name": "blog.t.ts.net", "tags": []string{"tag:pages"}},
-		}})
-	})
-	_, devs := f.api(t, "tag:pages")
-
-	id, found, err := devs.Find(context.Background(), "docs.t.ts.net", []string{"tag:pages"})
-	if err != nil || !found || id != "nA" {
-		t.Errorf("Find = %q, %v, %v; want nA, true, nil", id, found, err)
-	}
-	_, found, err = devs.Find(context.Background(), "docs.t.ts.net", []string{"tag:x"})
-	if err != nil || found {
-		t.Errorf("Find with other tags = found %v, err %v; want not found", found, err)
 	}
 }
 

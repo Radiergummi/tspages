@@ -50,11 +50,9 @@ type Definitions interface {
 
 // Devices manages tailnet devices (the "devices:core" scope).
 type Devices interface {
-	// Delete removes a device; a missing device is not an error.
+	// Delete removes a device; a missing device is not an error. A 404 is
+	// confirmed with a list call, like Definitions.Delete.
 	Delete(ctx context.Context, nodeID string) error
-	// Find returns the ID of the device named name (full MagicDNS name)
-	// whose tags are all in tags.
-	Find(ctx context.Context, name string, tags []string) (nodeID string, found bool, err error)
 }
 
 type definitions struct {
@@ -189,50 +187,13 @@ func (a *definitions) Approval(ctx context.Context, site, hostNodeID string) (Ap
 	return Pending, nil
 }
 
-func deviceErr(err error) error {
-	if status(err) == http.StatusForbidden {
-		return fmt.Errorf("%w \"devices:core\": %w", ErrMissingScope, err)
-	}
-	return err
-}
-
 func (a *devices) Delete(ctx context.Context, nodeID string) error {
 	err := a.client.Devices().Delete(ctx, nodeID)
 	if status(err) == http.StatusNotFound {
-		return nil
+		_, err = a.client.Devices().List(ctx)
 	}
-	return deviceErr(err)
-}
-
-func (a *devices) Find(ctx context.Context, name string, tags []string) (string, bool, error) {
-	devs, err := a.client.Devices().List(ctx)
-	if err != nil {
-		return "", false, deviceErr(err)
+	if s := status(err); s == http.StatusForbidden || s == http.StatusNotFound {
+		return fmt.Errorf("%w \"devices:core\": %w", ErrMissingScope, err)
 	}
-	want := strings.TrimSuffix(name, ".")
-	for _, d := range devs {
-		if !strings.EqualFold(strings.TrimSuffix(d.Name, "."), want) || len(d.Tags) == 0 {
-			continue
-		}
-		if allIn(d.Tags, tags) {
-			return d.NodeID, true, nil
-		}
-	}
-	return "", false, nil
-}
-
-func allIn(have, allowed []string) bool {
-	for _, t := range have {
-		found := false
-		for _, a := range allowed {
-			if a == t {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return err
 }
