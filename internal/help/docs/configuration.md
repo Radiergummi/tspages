@@ -200,13 +200,23 @@ reports the missing scope as the site's hosting error. With an auth key instead 
 secret, tspages can't call the API at all: define `svc:<site>` by hand (ports `tcp:443` and
 `tcp:80`, your tags) and delete old site devices by hand.
 
-tspages marks the services it creates with the comment `managed-by: tspages (<hostname>)`, where
-`<hostname>` is the control plane's `tailscale.hostname`. It only changes or deletes services with
-its own comment. If `svc:<site>` already exists without it (defined by hand, by another tspages
-instance, or before the control plane was renamed), the site shows an error naming the service
-and gets no traffic. Delete the service in the admin console, or rename the site. When you switch
-from an auth key to an OAuth secret, delete the services you defined by hand, or set their
-comment to `managed-by: tspages (<hostname>)`.
+tspages marks the services it creates with the comment `managed-by: tspages (<hostname>, <node ID>)`,
+where `<hostname>` is the control plane's `tailscale.hostname` and `<node ID>` is the stable ID of
+its device (shown in the admin console as the device's ID). The node ID tells apart two tspages
+instances that are configured with the same hostname. tspages only changes or deletes services
+with its own comment. If `svc:<site>` already exists without it (defined by hand, by another
+tspages instance, or before the control plane was renamed or registered anew), the site shows an
+error naming the service; tspages doesn't offer to host that service, so the site gets no traffic.
+Delete the service in the admin console, or rename the site; the site starts on its next deploy or
+config change. When you switch from an auth key to an OAuth secret, delete the services you
+defined by hand, or set their comment to the one the error names.
+
+If a service that tspages created is deleted in the admin console, the site shows an error saying
+the service is not defined, and tspages creates it again on the site's next deploy or config
+change.
+
+A site whose config can't be read doesn't start in services mode, and a running site keeps
+running as it is: taking it for private would replace a public site's device with a service.
 
 ### Policy
 
@@ -242,9 +252,12 @@ is the usual app grant on the host's tag, with no `ip`. Add one `svc:<site>` gra
 
 When a site starts as a service, tspages deletes the site's old device, because Tailscale won't
 create `svc:<site>` while a device with that name exists (409). Logging the device out doesn't free
-the name. Until the device is gone, the site shows "Name held by an old device". If the control
-plane can't serve the site (for example because it has no tags), tspages leaves the old device and
-its state alone and reports the error instead.
+the name. Until the device is gone, the site shows "Name held by an old device". tspages deletes
+the device only once the service is defined, or when the device is what keeps it from being
+defined. If the control plane can't serve the site (for example because it has no tags), or the
+service can't be defined for another reason (a missing `services` scope, the service limit, a
+service someone else defined), tspages leaves the old device and its state alone and reports the
+error instead.
 
 tspages deletes only the device that the site's own tsnet state (`<state_dir>/sites/<site>`) is
 logged in as, never a device it finds by name, and never the control plane. A site whose state
@@ -254,11 +267,16 @@ the site starts serving on its next deploy or restart.
 
 ### Turning services mode off
 
-With API access, tspages deletes the `svc:<site>` definitions it created for its own sites (comment
-`managed-by: tspages (<hostname>)`) on the next start, and the sites come back as devices. Without API
+With API access, tspages deletes the `svc:<site>` definitions it created for its own sites (those
+with its comment) on the next start, and the sites come back as devices. Without API
 access, delete `svc:<site>` in the admin console and remove `<state_dir>/services/<site>`. Until
 then the site stays stopped (its health shows it stopped), and tspages logs which definition to
 delete.
+
+The same holds for a single site that you make public while services mode stays on: its service
+must be gone before its device starts, or the device would register under another name such as
+`<site>-1`. Without API access, or when deleting the service fails, the site stays stopped until
+you have deleted `svc:<site>` and removed `<state_dir>/services/<site>`.
 
 ## Docker
 

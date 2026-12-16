@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -66,7 +67,7 @@ func (f *fakeAPI) secret(base string) string {
 
 func (f *fakeAPI) api(t *testing.T, tags ...string) (Definitions, Devices) {
 	t.Helper()
-	defs, devs := NewAPI(f.secret("tskey-client-abc"), tags, "Pages")
+	defs, devs := NewAPI(f.secret("tskey-client-abc"), tags, "Pages", "nSelf")
 	if defs == nil || devs == nil {
 		t.Fatal("NewAPI returned nil for an OAuth secret")
 	}
@@ -87,7 +88,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func TestNewAPI_PlainKey(t *testing.T) {
-	defs, devs := NewAPI("tskey-auth-x", []string{"tag:pages"}, "pages")
+	defs, devs := NewAPI("tskey-auth-x", []string{"tag:pages"}, "pages", "nSelf")
 	if defs != nil || devs != nil {
 		t.Errorf("NewAPI(plain key) = %v, %v; want nil, nil", defs, devs)
 	}
@@ -115,7 +116,7 @@ func TestNewAPI_SeparateScopes(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/tailnet/-/vip-services/svc:docs" {
-			writeJSON(w, map[string]any{"name": "svc:docs", "comment": ManagedComment("pages")})
+			writeJSON(w, map[string]any{"name": "svc:docs", "comment": ManagedComment("pages", "nSelf")})
 			return
 		}
 		writeJSON(w, map[string]any{"vipServices": []any{}, "hosts": []any{}})
@@ -169,7 +170,7 @@ func TestEnsure_TokenFetchTimesOut(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	defs, _ := NewAPI("tskey-client-abc?baseURL="+url.QueryEscape(srv.URL), []string{"tag:pages"}, "pages")
+	defs, _ := NewAPI("tskey-client-abc?baseURL="+url.QueryEscape(srv.URL), []string{"tag:pages"}, "pages", "nSelf")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -207,8 +208,8 @@ func TestEnsure_PutsDefinition(t *testing.T) {
 	if got := body["tags"]; !reflect.DeepEqual(got, []any{"tag:pages"}) {
 		t.Errorf("tags = %v", got)
 	}
-	if got := body["comment"]; got != "managed-by: tspages (pages)" {
-		t.Errorf("comment = %v, want %q", got, "managed-by: tspages (pages)")
+	if got := body["comment"]; got != "managed-by: tspages (pages, nSelf)" {
+		t.Errorf("comment = %v, want %q", got, "managed-by: tspages (pages, nSelf)")
 	}
 }
 
@@ -228,7 +229,7 @@ func existing(comment string, wrote *bool) func(http.ResponseWriter, *http.Reque
 
 func TestEnsure_UpdatesOwnService(t *testing.T) {
 	var wrote bool
-	f := newFakeAPI(t, existing(ManagedComment("pages"), &wrote))
+	f := newFakeAPI(t, existing(ManagedComment("pages", "nSelf"), &wrote))
 	defs, _ := f.api(t, "tag:pages")
 	if err := defs.Ensure(context.Background(), "docs"); err != nil {
 		t.Fatal(err)
@@ -239,7 +240,7 @@ func TestEnsure_UpdatesOwnService(t *testing.T) {
 }
 
 func TestEnsure_RefusesForeignService(t *testing.T) {
-	for _, comment := range []string{"", "managed-by: tspages", ManagedComment("staging")} {
+	for _, comment := range []string{"", "managed-by: tspages", "managed-by: tspages (pages)", ManagedComment("staging", "nSelf"), ManagedComment("pages", "nOther")} {
 		t.Run(comment, func(t *testing.T) {
 			var wrote bool
 			f := newFakeAPI(t, existing(comment, &wrote))
@@ -268,7 +269,7 @@ func TestDelete_RefusesForeignService(t *testing.T) {
 
 func TestDelete_DeletesOwnService(t *testing.T) {
 	var wrote bool
-	f := newFakeAPI(t, existing(ManagedComment("pages"), &wrote))
+	f := newFakeAPI(t, existing(ManagedComment("pages", "nSelf"), &wrote))
 	defs, _ := f.api(t, "tag:pages")
 	if err := defs.Delete(context.Background(), "docs"); err != nil {
 		t.Fatal(err)
@@ -350,9 +351,9 @@ func TestDevices_403MeansMissingScope(t *testing.T) {
 func TestListManaged_FiltersByComment(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"vipServices": []map[string]any{
-			{"name": "svc:docs", "comment": ManagedComment("pages")},
+			{"name": "svc:docs", "comment": ManagedComment("pages", "nSelf")},
 			{"name": "svc:other", "comment": ""},
-			{"name": "svc:prod", "comment": ManagedComment("prod")},
+			{"name": "svc:prod", "comment": ManagedComment("prod", "nProd")},
 		}})
 	})
 	defs, _ := f.api(t, "tag:pages")
@@ -459,5 +460,82 @@ func TestApproval_Errors(t *testing.T) {
 				t.Errorf("Approval = %q, want %q", got, Unknown)
 			}
 		})
+	}
+}
+
+func TestEnsure_UnchangedServiceIsNotRewritten(t *testing.T) {
+	var wrote bool
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			wrote = true
+		}
+		writeJSON(w, map[string]any{
+			"name":    "svc:docs",
+			"comment": ManagedComment("pages", "nSelf"),
+			"addrs":   []string{"100.100.0.1"},
+			"ports":   []string{"tcp:80", "tcp:443"},
+			"tags":    []string{"tag:pages"},
+		})
+	})
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Ensure(context.Background(), "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if wrote {
+		t.Error("service rewritten although its ports and tags already match")
+	}
+}
+
+func TestEnsure_UpdateKeepsAddrs(t *testing.T) {
+	var put map[string]any
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			if err := json.NewDecoder(r.Body).Decode(&put); err != nil {
+				t.Errorf("decoding PUT body: %v", err)
+			}
+			writeJSON(w, map[string]any{})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"name":    "svc:docs",
+			"comment": ManagedComment("pages", "nSelf"),
+			"addrs":   []string{"100.100.0.1", "fd7a::1"},
+			"ports":   []string{"tcp:443"},
+			"tags":    []string{"tag:old"},
+		})
+	})
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Ensure(context.Background(), "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if put == nil {
+		t.Fatal("service with other ports and tags not updated")
+	}
+	if got := fmt.Sprint(put["addrs"]); got != "[100.100.0.1 fd7a::1]" {
+		t.Errorf("PUT addrs = %s, want the service's existing addresses", got)
+	}
+}
+
+func TestApproval_404WithServiceGone(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/tailnet/-/vip-services" {
+			writeJSON(w, map[string]any{"vipServices": []any{map[string]any{"name": "svc:blog"}}})
+			return
+		}
+		reply(http.StatusNotFound)(w, r)
+	})
+	defs, _ := f.api(t, "tag:pages")
+	got, err := defs.Approval(context.Background(), "docs", "n1")
+	if !errors.Is(err, ErrNotDefined) || errors.Is(err, ErrMissingScope) {
+		t.Errorf("err = %v, want ErrNotDefined", err)
+	}
+	if got != Unknown {
+		t.Errorf("Approval = %q, want %q", got, Unknown)
+	}
+}
+
+func TestManagedComment_TellsInstancesWithOneHostnameApart(t *testing.T) {
+	if ManagedComment("pages", "nA") == ManagedComment("pages", "nB") {
+		t.Error("two control planes with the same hostname share a comment")
 	}
 }

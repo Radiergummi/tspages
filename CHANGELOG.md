@@ -15,9 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tailnet. In this mode, the site page, the site health endpoint, the deploy response and
   `tspages deploy` show whether a site's service is approved, pending approval, blocked by an old
   device holding the name, or failed. tspages only changes or deletes services it created itself
-  (comment `managed-by: tspages (<hostname>)`), so services defined by hand or by another tspages
-  instance in the same tailnet are left alone; a site whose name such a service already holds shows
-  an error instead. See the configuration docs ("Services mode").
+  (comment `managed-by: tspages (<hostname>, <node ID>)`), so services defined by hand or by another
+  tspages instance in the same tailnet are left alone; a site whose name such a service already
+  holds shows an error and isn't offered as a host for it. A site's old device is deleted only once
+  its service can be defined. See the configuration docs ("Services mode").
+
+### Changed
+
+- The admin UI and the deploy API answer as soon as tspages starts, instead of after every site
+  has started.
+
+### Fixed
+
+- Saving a site's settings replaces its config file in one step, so a deploy at the same moment
+  can no longer read it half-written and treat the site as private.
 
 ## [0.8.0] - 2026-12-16
 

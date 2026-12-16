@@ -97,18 +97,49 @@ func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {
 	return h.nodeID, nil
 }
 
+// refusedService is a service site that doesn't listen, because svc:<site>
+// isn't this instance's to host. It keeps the reason for Hosting; the next
+// EnsureServer starts the site again.
+func refusedService(err error) *siteServer {
+	return &siteServer{isService: true, defErr: err, closer: func() error { return nil }}
+}
+
+// refused reports whether ss came from refusedService.
+func (ss *siteServer) refused() bool {
+	return ss.isService && len(ss.svcLns) == 0
+}
+
 // startServiceSite serves a private site as svc:<site> on the control plane.
 // A failed definition is recorded; the site listens anyway, so it serves as
-// soon as the definition is fixed. It listens before defining the service,
-// because defining it deletes the site's old device: a host that can't
+// soon as the definition is fixed, unless the service is someone else's.
+//
+// A site this instance hasn't served as a service before asks the API first,
+// so it never advertises a service it doesn't own. A site with a marker
+// listens first, so it is reachable while the API answers. Either way the
+// site's old device is only deleted once the site listens: a host that can't
 // serve the site must leave that device alone.
 func (m *Manager) startServiceSite(site string) (*siteServer, error) {
-	ln, fqdn, err := m.host.ListenService(site, 443, true)
-	if err != nil {
-		return nil, fmt.Errorf("listen for service site %q: %w", site, err)
+	if strings.EqualFold(site, m.controlHostname) {
+		err := fmt.Errorf("site %s has the control plane's name; rename the site or the control plane", site)
+		slog.Warn("not defining service", "component", "multihost", "site", site, "err", err)
+		return refusedService(err), nil
 	}
 
-	defErr := m.ensureDefinition(site)
+	askFirst := m.definitions != nil && !m.hasMarker(site)
+	var defErr error
+	if askFirst {
+		if defErr = m.defineService(site); errors.Is(defErr, tsservice.ErrForeign) {
+			return refusedService(defErr), nil
+		}
+	}
+
+	ln, fqdn, err := m.host.ListenService(site, 443, true)
+	if err != nil {
+		if askFirst {
+			m.deleteDefinition(site)
+		}
+		return nil, fmt.Errorf("listen for service site %q: %w", site, err)
+	}
 
 	handler := serve.NewHandler(m.store, site, m.dnsSuffix, m.defaults)
 	handler.SetPublic(false)
@@ -134,39 +165,72 @@ func (m *Manager) startServiceSite(site string) (*siteServer, error) {
 			}
 		}()
 	}
+	ss := &siteServer{httpSrv: httpSrv, redirectSrv: redirectSrv, handler: handler, isService: true, svcLns: svcLns}
 
-	return &siteServer{httpSrv: httpSrv, redirectSrv: redirectSrv, handler: handler, isService: true, defErr: defErr, svcLns: svcLns}, nil
+	if !askFirst {
+		defErr = m.defineService(site)
+	}
+	ss.defErr = m.settleOldDevice(site, defErr)
+	if errors.Is(ss.defErr, tsservice.ErrForeign) {
+		if err := ss.Close(); err != nil {
+			slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
+		}
+		return refusedService(ss.defErr), nil
+	}
+	return ss, nil
 }
 
-// ensureDefinition deletes the device of the site's former node, which holds
-// the name, then creates svc:<site>. Failures are logged and returned.
+// ensureDefinition creates svc:<site> and deals with the device of the site's
+// former node. Failures are logged and returned.
 func (m *Manager) ensureDefinition(site string) error {
-	if strings.EqualFold(site, m.controlHostname) {
-		err := fmt.Errorf("site %s has the control plane's name; rename the site or the control plane", site)
-		slog.Warn("not defining service", "component", "multihost", "site", site, "err", err)
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
-	rmErr := m.removeOldDevice(ctx, site)
-	cancel()
-	if rmErr != nil {
-		slog.Warn("removing old site device failed", "component", "multihost", "site", site, "err", rmErr)
-	}
+	return m.settleOldDevice(site, m.defineService(site))
+}
+
+// defineService creates svc:<site> and leaves a marker saying it may exist.
+// A service someone else defined gets no marker.
+func (m *Manager) defineService(site string) error {
 	if err := m.markService(site); err != nil {
 		slog.Warn("writing service marker failed", "component", "multihost", "site", site, "err", err)
 	}
 	if m.definitions == nil {
 		return nil
 	}
-
-	ctx, cancel = context.WithTimeout(context.Background(), m.apiTimeout)
-	defErr := m.definitions.Ensure(ctx, site)
-	cancel()
-	if defErr != nil {
-		slog.Warn("ensuring service definition failed", "component", "multihost", "site", site, "err", defErr)
-		if rmErr != nil {
-			defErr = errors.Join(defErr, rmErr)
+	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+	defer cancel()
+	err := m.definitions.Ensure(ctx, site)
+	if err != nil {
+		slog.Warn("ensuring service definition failed", "component", "multihost", "site", site, "err", err)
+	}
+	if errors.Is(err, tsservice.ErrForeign) {
+		if err := m.unmarkService(site); err != nil {
+			slog.Warn("removing service marker failed", "component", "multihost", "site", site, "err", err)
 		}
+	}
+	return err
+}
+
+// settleOldDevice deletes the device of the site's former node once the
+// service is defined, or when that device holds the name the service needs;
+// then the service is defined again. It returns the definition's final
+// error. Any other definition error leaves the device alone, since without
+// a service the site may have to go back to it.
+func (m *Manager) settleOldDevice(site string, defErr error) error {
+	if defErr != nil && !errors.Is(defErr, tsservice.ErrNameTaken) {
+		return defErr
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+	removed, rmErr := m.removeOldDevice(ctx, site)
+	cancel()
+	if rmErr != nil {
+		slog.Warn("removing old site device failed", "component", "multihost", "site", site, "err", rmErr)
+	}
+	switch {
+	case defErr == nil:
+		return nil
+	case removed:
+		return m.defineService(site)
+	case rmErr != nil:
+		return errors.Join(defErr, rmErr)
 	}
 	return defErr
 }

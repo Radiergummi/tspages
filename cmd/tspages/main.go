@@ -183,6 +183,10 @@ func run() error {
 	if status.CurrentTailnet != nil {
 		dnsSuffix = status.CurrentTailnet.MagicDNSSuffix
 	}
+	if status.Self == nil || status.Self.ID == "" {
+		return errors.New("tailnet status has no self node")
+	}
+	nodeID := string(status.Self.ID)
 
 	// Create push notifier after DNS suffix is known so the VAPID subject
 	// contains the full FQDN (Apple rejects bare hostnames without a TLD).
@@ -248,7 +252,7 @@ func run() error {
 	}
 
 	whoIsClient := tsadapter.New(lc)
-	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags, cfg.Tailscale.Hostname)
+	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags, cfg.Tailscale.Hostname, nodeID)
 	mgr := multihost.New(multihost.ManagerConfig{
 		Store:           store,
 		StateDir:        cfg.Tailscale.StateDir,
@@ -411,10 +415,13 @@ func run() error {
 		}()
 	}
 
-	// Start servers for all sites with active deployments
-	if err := mgr.StartExistingSites(); err != nil {
-		slog.Warn("starting existing sites", "component", "server", "err", err)
-	}
+	// Start servers for all sites with active deployments. In the background,
+	// since it may wait on the Tailscale API and the control plane must not.
+	go func() {
+		if err := mgr.StartExistingSites(); err != nil {
+			slog.Warn("starting existing sites", "component", "server", "err", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()

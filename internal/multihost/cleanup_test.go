@@ -181,6 +181,7 @@ func TestFlip_PublicToPrivate_DeletesOldDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeState(t, f.m.stateDir, "docs", "n9")
+	f.defs.ensureErrs = []error{fmt.Errorf("creating svc:docs: %w", tsservice.ErrNameTaken)}
 
 	setPublic(t, f.store, "docs", "d2", false)
 	if err := f.m.EnsureServer("docs"); err != nil {
@@ -188,8 +189,9 @@ func TestFlip_PublicToPrivate_DeletesOldDevice(t *testing.T) {
 	}
 
 	evs := f.ev.all()
-	if !before(evs, "close node docs", "delete device n9") || !before(evs, "delete device n9", "ensure docs") {
-		t.Errorf("events = %v, want close node, delete device n9, then ensure", evs)
+	if !before(evs, "close node docs", "delete device n9") || !before(evs, "listen docs:443", "delete device n9") ||
+		lastIndex(evs, "ensure docs") < lastIndex(evs, "delete device n9") {
+		t.Errorf("events = %v, want close node and listen, delete device n9, then ensure", evs)
 	}
 	if exists(filepath.Join(f.m.stateDir, "sites", "docs")) {
 		t.Error("state dir still exists")
@@ -216,11 +218,12 @@ func TestFlip_PublicToPrivate_ListenFailureKeepsOldDevice(t *testing.T) {
 		t.Fatal("EnsureServer succeeded, want listen error")
 	}
 
-	for _, ev := range f.ev.all() {
-		if ev == "delete device n9" || ev == "ensure docs" {
-			t.Errorf("events = %v, want old device kept and no service defined", f.ev.all())
-			break
-		}
+	evs := f.ev.all()
+	if countOf(evs, "delete device n9") != 0 || countOf(evs, "ensure docs") != countOf(evs, "delete docs") {
+		t.Errorf("events = %v, want old device kept and no service left defined", evs)
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("service marker left although the site doesn't listen")
 	}
 	if !exists(filepath.Join(f.m.stateDir, "sites", "docs")) {
 		t.Error("state dir was removed")
@@ -261,7 +264,7 @@ func TestRemoveOldDevice_UsesStateFile(t *testing.T) {
 		f := newServicesFixture(t, true, false)
 		writeState(t, f.m.stateDir, "docs", "nX")
 
-		if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+		if _, err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
 			t.Fatalf("removeOldDevice: %v", err)
 		}
 
@@ -283,7 +286,7 @@ func TestRemoveOldDevice_UsesStateFile(t *testing.T) {
 			writeState(t, f.m.stateDir, "docs", "")
 			write(dir)
 
-			if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+			if _, err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
 				t.Fatalf("removeOldDevice: %v", err)
 			}
 			if n := f.devs.callCount(); n != 0 {
@@ -298,7 +301,7 @@ func TestRemoveOldDevice_UsesStateFile(t *testing.T) {
 	t.Run("no state dir", func(t *testing.T) {
 		f := newServicesFixture(t, true, false)
 
-		if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+		if _, err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
 			t.Fatalf("removeOldDevice: %v", err)
 		}
 		if n := f.devs.callCount(); n != 0 {
@@ -312,7 +315,7 @@ func TestRemoveOldDevice_NeverDeletesControlPlane(t *testing.T) {
 	f := newServicesFixture(t, true, false)
 	writeState(t, f.m.stateDir, "docs", "nHost")
 
-	if err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
+	if _, err := f.m.removeOldDevice(context.Background(), "docs"); err != nil {
 		t.Fatalf("removeOldDevice: %v", err)
 	}
 
@@ -329,7 +332,7 @@ func TestRemoveOldDevice_DeleteFailsKeepsState(t *testing.T) {
 	f.devs.deleteErr = fmt.Errorf("deleting: %w", tsservice.ErrMissingScope)
 	writeState(t, f.m.stateDir, "docs", "n9")
 
-	err := f.m.removeOldDevice(context.Background(), "docs")
+	_, err := f.m.removeOldDevice(context.Background(), "docs")
 
 	if !errors.Is(err, tsservice.ErrMissingScope) {
 		t.Errorf("err = %v, want ErrMissingScope", err)
@@ -472,13 +475,14 @@ func TestStopServer_ServiceSite_DeletesDefinition(t *testing.T) {
 func TestStartExisting_MigratesOldNodes(t *testing.T) {
 	f := newServicesFixture(t, true, false)
 	writeState(t, f.m.stateDir, "docs", "n9")
+	f.defs.ensureErrs = []error{fmt.Errorf("creating svc:docs: %w", tsservice.ErrNameTaken)}
 
 	if err := f.m.StartExistingSites(); err != nil {
 		t.Fatal(err)
 	}
 
-	if evs := f.ev.all(); !before(evs, "delete device n9", "ensure docs") {
-		t.Errorf("events = %v, want device deleted before ensure", evs)
+	if evs := f.ev.all(); !before(evs, "listen docs:443", "delete device n9") || lastIndex(evs, "ensure docs") < lastIndex(evs, "delete device n9") {
+		t.Errorf("events = %v, want listen, device deleted, then ensure", evs)
 	}
 	resp, err := noRedirectClient().Get("http://" + f.host.addr(t, 443) + "/")
 	if err != nil {

@@ -55,40 +55,41 @@ func siteNodeID(dir string) (string, error) {
 }
 
 // removeOldDevice deletes the device of the site's former node and its state
-// directory, freeing the name for svc:<site>. The device is identified only by
-// the node ID in the site's own tsnet state; without one, no device exists.
-// The state directory stays when the device can't be deleted, since it holds
-// the only record of the device's ID.
-func (m *Manager) removeOldDevice(ctx context.Context, site string) error {
+// directory, freeing the name for svc:<site>, and reports whether it deleted
+// a device. The device is identified only by the node ID in the site's own
+// tsnet state; without one, no device exists. The state directory stays when
+// the device can't be deleted, since it holds the only record of the
+// device's ID.
+func (m *Manager) removeOldDevice(ctx context.Context, site string) (bool, error) {
 	dir := m.nodeDir(site)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	name := site + "." + m.dnsSuffix
 	id, err := siteNodeID(dir)
 	if err != nil {
-		return fmt.Errorf("reading node ID of %s from %s: %w", name, dir, err)
+		return false, fmt.Errorf("reading node ID of %s from %s: %w", name, dir, err)
 	}
 	if id == "" {
-		return os.RemoveAll(dir)
+		return false, os.RemoveAll(dir)
 	}
 	if m.devices == nil {
-		return fmt.Errorf("device %s (%s) may still hold the name; delete it in the admin console", name, id)
+		return false, fmt.Errorf("device %s (%s) may still hold the name; delete it in the admin console", name, id)
 	}
 	hostID, err := m.host.NodeID(ctx)
 	if err != nil {
-		return fmt.Errorf("reading the control plane's node ID: %w", err)
+		return false, fmt.Errorf("reading the control plane's node ID: %w", err)
 	}
 	if id == hostID {
 		slog.Warn("site state holds the control plane's node ID; not deleting it",
 			"component", "multihost", "site", site, "node", id, "dir", dir)
-		return nil
+		return false, nil
 	}
 	if err := m.devices.Delete(ctx, id); err != nil {
-		return fmt.Errorf("deleting device %s (%s); delete it in the admin console: %w", name, id, err)
+		return false, fmt.Errorf("deleting device %s (%s); delete it in the admin console: %w", name, id, err)
 	}
 	slog.Info("deleted old site device", "component", "multihost", "site", site, "device", name, "node", id)
-	return os.RemoveAll(dir)
+	return true, os.RemoveAll(dir)
 }
 
 func (m *Manager) markerPath(site string) string {
@@ -160,7 +161,7 @@ func (m *Manager) deleteDefinition(site string) {
 // retire closes a server that stops serving its site, because the site is
 // deleted or restarts as the other kind, and returns the close error. A
 // service's definition is deleted once its listeners are closed; a node's
-// device is deleted by ensureDefinition when the site starts as a service.
+// device is deleted by settleOldDevice when the site starts as a service.
 func (m *Manager) retire(site string, old *siteServer) error {
 	m.approvalMu.Lock()
 	delete(m.approvals, site)
@@ -172,18 +173,28 @@ func (m *Manager) retire(site string, old *siteServer) error {
 	return err
 }
 
-// releaseServiceNames deletes the definitions of sites that were served as
-// services, when services mode is off. Sites whose definition remains keep
-// their marker and are refused by EnsureServer. Managed definitions count
-// only for the given local sites, so another tspages instance's services in
-// the same tailnet are left alone.
+// releaseServiceNames deletes the definitions that no site needs any more.
+// In services mode those are the marked services without a local site, left
+// behind when deleting a site's definition failed. With services mode off
+// they are the definitions of all sites that were served as services; sites
+// whose definition remains keep their marker and are refused by
+// EnsureServer. Managed definitions count only for the given local sites, so
+// another tspages instance's services in the same tailnet are left alone.
 func (m *Manager) releaseServiceNames(local []string) {
-	if m.services || m.definitions == nil {
+	if m.definitions == nil {
 		return
 	}
 	sites, err := m.markedServices()
 	if err != nil {
 		slog.Warn("reading service markers failed", "component", "multihost", "err", err)
+	}
+	if m.services {
+		for _, site := range sites {
+			if !slices.Contains(local, site) {
+				m.deleteDefinition(site)
+			}
+		}
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
 	managed, err := m.definitions.ListManaged(ctx)
@@ -210,6 +221,10 @@ func (m *Manager) checkNameFree(site string) error {
 	if !m.hasMarker(site) {
 		return nil
 	}
+	return m.errServiceHoldsName(site)
+}
+
+func (m *Manager) errServiceHoldsName(site string) error {
 	return fmt.Errorf("svc:%s still holds the site's name; delete it in the Tailscale admin console, then remove %s: %w",
 		site, m.markerPath(site), ErrServiceHoldsName)
 }

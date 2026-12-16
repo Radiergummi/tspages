@@ -117,6 +117,7 @@ type Manager struct {
 	mu       sync.Mutex
 	servers  map[string]*siteServer
 	starting map[string]chan struct{} // closed when startup completes
+	stopped  map[string]bool          // sites that StopServer found starting
 
 	approvalMu sync.Mutex
 	approvals  map[string]approvalEntry
@@ -135,6 +136,7 @@ func New(cfg ManagerConfig) *Manager {
 		buildStack: cfg.BuildStack,
 		servers:    make(map[string]*siteServer),
 		starting:   make(map[string]chan struct{}),
+		stopped:    make(map[string]bool),
 
 		services:        cfg.Services,
 		controlHostname: cfg.ControlHostname,
@@ -165,18 +167,28 @@ func (m *Manager) EnsureServer(site string) error {
 	}
 	m.mu.Lock()
 
-	// If another goroutine is already starting this site, wait for it.
-	if ch, ok := m.starting[site]; ok {
+	// If another goroutine is already starting this site, wait for it, then
+	// look at the site afresh: its config may have changed since that
+	// goroutine read it.
+	for {
+		ch, ok := m.starting[site]
+		if !ok {
+			break
+		}
 		m.mu.Unlock()
 		<-ch
-		return nil
+		m.mu.Lock()
 	}
 
 	var old *siteServer
 	if existing, ok := m.servers[site]; ok {
-		merged, _ := m.store.ResolveConfig(site, m.defaults)
+		merged, err := m.resolveConfig(site)
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
 		wantPublic := merged.Public != nil && *merged.Public
-		if existing.isPublic == wantPublic {
+		if existing.isPublic == wantPublic && !existing.refused() {
 			if existing.handler != nil {
 				existing.handler.InvalidateConfig()
 			}
@@ -193,6 +205,10 @@ func (m *Manager) EnsureServer(site string) error {
 			m.mu.Lock()
 			existing.defErr = defErr
 			stopped := m.servers[site] != existing
+			foreign := !stopped && errors.Is(defErr, tsservice.ErrForeign)
+			if foreign {
+				m.servers[site] = refusedService(defErr)
+			}
 			delete(m.starting, site)
 			close(ch)
 			m.mu.Unlock()
@@ -201,12 +217,20 @@ func (m *Manager) EnsureServer(site string) error {
 			if stopped {
 				m.deleteDefinition(site)
 			}
+			// The service turned out to be someone else's: stop offering
+			// to host it.
+			if foreign {
+				if err := existing.Close(); err != nil {
+					slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
+				}
+			}
 			return nil
 		}
-		// Public status changed — close old server, fall through to start new one.
+		// Public status changed, or the site was refused its service: close
+		// the old server, fall through to start a new one.
 		old = existing
 		delete(m.servers, site)
-	} else if len(m.servers)+len(m.starting) >= m.maxSites {
+	} else if m.siteCount() >= m.maxSites {
 		m.mu.Unlock()
 		return fmt.Errorf("maximum site limit (%d) reached", m.maxSites)
 	}
@@ -230,26 +254,68 @@ func (m *Manager) EnsureServer(site string) error {
 	m.mu.Lock()
 	delete(m.starting, site)
 	close(ch)
-	if err != nil {
-		m.mu.Unlock()
-		return err
+	stopped := m.stopped[site]
+	delete(m.stopped, site)
+	if err == nil && !stopped {
+		m.servers[site] = ss
+		telemetry.SetActiveSites(len(m.servers))
 	}
-	m.servers[site] = ss
-	telemetry.SetActiveSites(len(m.servers))
 	m.mu.Unlock()
-	return nil
+
+	// StopServer found the site starting and left stopping it to this call.
+	if stopped {
+		if err == nil {
+			if err := m.retire(site, ss); err != nil {
+				slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
+			}
+		} else if m.services && m.hasMarker(site) {
+			m.deleteDefinition(site)
+		}
+	}
+	return err
+}
+
+// siteCount returns the number of sites that are running or starting. A
+// running site whose definition is retried is in both maps and counts once.
+// The caller holds m.mu.
+func (m *Manager) siteCount() int {
+	n := len(m.servers)
+	for site := range m.starting {
+		if _, ok := m.servers[site]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// resolveConfig returns the site's merged config. In services mode a failed
+// read is an error: taking the site for private there would retire a public
+// site's node and delete its device.
+func (m *Manager) resolveConfig(site string) (storage.SiteConfig, error) {
+	merged, err := m.store.ResolveConfig(site, m.defaults)
+	if err != nil && m.services {
+		return merged, fmt.Errorf("reading config of site %q: %w", site, err)
+	}
+	return merged, nil
 }
 
 // defaultStartSite serves private sites as services in services mode, and
 // everything else as a tsnet node of its own.
 func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
-	merged, _ := m.store.ResolveConfig(site, m.defaults)
+	merged, err := m.resolveConfig(site)
+	if err != nil {
+		return nil, err
+	}
 	public := merged.Public != nil && *merged.Public
 	if m.services && !public {
 		return m.startServiceSite(site)
 	}
 	if m.services && m.hasMarker(site) {
 		m.deleteDefinition(site)
+		// The node would register under another name, such as docs-1.
+		if m.hasMarker(site) {
+			return nil, m.errServiceHoldsName(site)
+		}
 	}
 	return m.startNode(site, public)
 }
@@ -325,6 +391,9 @@ func (m *Manager) StopServer(site string) error {
 	ss, ok := m.servers[site]
 	if !ok {
 		_, starting := m.starting[site]
+		if starting {
+			m.stopped[site] = true
+		}
 		m.mu.Unlock()
 		// A service site that failed to listen still has its definition.
 		if m.services && !starting && m.hasMarker(site) {

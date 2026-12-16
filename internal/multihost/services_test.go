@@ -138,11 +138,12 @@ func (h *fakeHost) addr(t *testing.T, port uint16) string {
 }
 
 type fakeDefs struct {
-	ev        *events
-	ensureErr error
-	deleteErr error
-	listErr   error
-	managed   []string
+	ev         *events
+	ensureErr  error
+	ensureErrs []error // answers of the next Ensure calls, before ensureErr applies
+	deleteErr  error
+	listErr    error
+	managed    []string
 
 	mu          sync.Mutex
 	approval    tsservice.Approval
@@ -152,6 +153,13 @@ type fakeDefs struct {
 
 func (d *fakeDefs) Ensure(_ context.Context, site string) error {
 	d.ev.add("ensure " + site)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.ensureErrs) > 0 {
+		err := d.ensureErrs[0]
+		d.ensureErrs = d.ensureErrs[1:]
+		return err
+	}
 	return d.ensureErr
 }
 
@@ -186,14 +194,15 @@ func (errWhoIs) WhoIs(context.Context, string) (*auth.WhoIsResult, error) {
 }
 
 type servicesFixture struct {
-	m     *Manager
-	store *storage.Store
-	host  *fakeHost
-	defs  *fakeDefs
-	devs  *fakeDevices
-	ev    *events
-	nodes *startLog
-	cfg   ManagerConfig
+	m       *Manager
+	store   *storage.Store
+	dataDir string
+	host    *fakeHost
+	defs    *fakeDefs
+	devs    *fakeDevices
+	ev      *events
+	nodes   *startLog
+	cfg     ManagerConfig
 }
 
 func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
@@ -202,7 +211,8 @@ func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
 	host := &fakeHost{ev: ev}
 	defs := &fakeDefs{ev: ev}
 	devs := &fakeDevices{ev: ev}
-	store := storage.New(t.TempDir())
+	dataDir := t.TempDir()
+	store := storage.New(dataDir)
 	cfg := ManagerConfig{
 		Store:       store,
 		StateDir:    t.TempDir(),
@@ -229,7 +239,7 @@ func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
 		setPublic(t, store, "docs", "d1", true)
 	}
 	t.Cleanup(m.Close)
-	return &servicesFixture{m: m, store: store, host: host, defs: defs, devs: devs, ev: ev, nodes: nodes, cfg: cfg}
+	return &servicesFixture{m: m, store: store, dataDir: dataDir, host: host, defs: defs, devs: devs, ev: ev, nodes: nodes, cfg: cfg}
 }
 
 func noRedirectClient() *http.Client {
@@ -249,8 +259,8 @@ func TestServicesMode_PrivateSiteUsesService(t *testing.T) {
 		t.Errorf("ListenService calls = %v, want %v", got, want)
 	}
 	evs := f.ev.all()
-	if !before(evs, "listen docs:443", "ensure docs") || !before(evs, "ensure docs", "listen docs:80") {
-		t.Errorf("events = %v, want listen on 443, Ensure, then listen on 80", evs)
+	if !before(evs, "ensure docs", "listen docs:443") {
+		t.Errorf("events = %v, want a new service site to ask the API before it listens", evs)
 	}
 	if f.nodes.count() != 0 {
 		t.Errorf("node starter called %d times, want 0", f.nodes.count())

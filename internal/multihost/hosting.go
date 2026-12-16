@@ -3,6 +3,7 @@ package multihost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -59,10 +60,15 @@ func (m *Manager) Hosting(site string) tsservice.Hosting {
 }
 
 func (m *Manager) refreshApproval(site string) {
-	status := m.lookupApproval(site)
+	status, err := m.lookupApproval(site)
 
 	m.mu.Lock()
-	_, running := m.servers[site]
+	ss, running := m.servers[site]
+	if running && ss.defErr == nil && errors.Is(err, tsservice.ErrNotDefined) {
+		// As a definition error, it makes the next EnsureServer define the
+		// service again.
+		ss.defErr = fmt.Errorf("%w; it is created again on the site's next deploy or config change", err)
+	}
 	m.mu.Unlock()
 
 	m.approvalMu.Lock()
@@ -73,18 +79,18 @@ func (m *Manager) refreshApproval(site string) {
 	}
 }
 
-func (m *Manager) lookupApproval(site string) string {
+func (m *Manager) lookupApproval(site string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
 	defer cancel()
 	nodeID, err := m.host.NodeID(ctx)
 	if err != nil {
 		slog.Warn("reading host node ID failed", "component", "multihost", "site", site, "err", err)
-		return "unknown"
+		return "unknown", err
 	}
 	approval, err := m.definitions.Approval(ctx, site, nodeID)
 	if err != nil {
 		slog.Warn("reading service approval failed", "component", "multihost", "site", site, "err", err)
-		return "unknown"
+		return "unknown", err
 	}
-	return string(approval)
+	return string(approval), nil
 }
