@@ -167,7 +167,7 @@ func (m *Manager) EnsureServer(site string) error {
 		// Public status changed — close old server, fall through to start new one.
 		old = existing
 		delete(m.servers, site)
-	} else if len(m.servers) >= m.maxSites {
+	} else if len(m.servers)+len(m.starting) >= m.maxSites {
 		m.mu.Unlock()
 		return fmt.Errorf("maximum site limit (%d) reached", m.maxSites)
 	}
@@ -195,9 +195,7 @@ func (m *Manager) EnsureServer(site string) error {
 	}
 	if len(m.servers) >= m.maxSites {
 		m.mu.Unlock()
-		if cerr := ss.Close(); cerr != nil {
-			slog.Warn("closing site after limit reached", "component", "multihost", "site", site, "err", cerr)
-		}
+		m.retire(site, ss)
 		return fmt.Errorf("maximum site limit (%d) reached", m.maxSites)
 	}
 	m.servers[site] = ss
@@ -252,7 +250,7 @@ func (m *Manager) startNodeSite(site string) (*siteServer, error) {
 	}
 	if m.services {
 		ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
-		if st, err := lc.StatusWithoutPeers(ctx); err != nil || st.Self == nil {
+		if st, err := lc.StatusWithoutPeers(ctx); err != nil || st.Self == nil || st.Self.ID == "" {
 			slog.Warn("reading node ID failed", "component", "multihost", "site", site, "err", err)
 		} else {
 			m.writeNodeID(site, string(st.Self.ID))
@@ -314,15 +312,19 @@ func (m *Manager) StopServer(site string) error {
 	return err
 }
 
-// StartExistingSites starts servers for all created sites, a few at a time,
-// so one slow API call doesn't delay the others.
+// StartExistingSites starts servers for all created sites. In services mode
+// it starts a few at a time, so one slow API call doesn't delay the others.
 // Sites without an active deployment will serve a placeholder page.
 func (m *Manager) StartExistingSites() error {
 	sites, err := m.store.ListSites()
 	if err != nil {
 		return fmt.Errorf("listing sites: %w", err)
 	}
-	sem := make(chan struct{}, 4)
+	limit := 1
+	if m.services {
+		limit = 4
+	}
+	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for _, s := range sites {
 		sem <- struct{}{}

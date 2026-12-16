@@ -116,8 +116,8 @@ func (m *Manager) deleteDefinition(site string) {
 	}
 }
 
-// retire closes a site's old server before it restarts as the other kind.
-// A service's definition is deleted once its listeners are closed; a node's
+// retire closes a server that stops serving its site: before the site
+// restarts as the other kind, or when the site limit refuses it. A service's definition is deleted once its listeners are closed; a node's
 // device is deleted by startServiceSite.
 func (m *Manager) retire(site string, old *siteServer) {
 	if err := old.Close(); err != nil {

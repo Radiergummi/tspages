@@ -428,3 +428,37 @@ func TestStartExisting_SecondRunNoDeletes(t *testing.T) {
 		t.Error("site not running after restart")
 	}
 }
+
+func TestStartExisting_MaxSitesLeavesNoDefinition(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.m.maxSites = 2
+	for _, site := range []string{"blog", "wiki"} {
+		if err := f.store.CreateSite(site); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := f.m.RunningCount(); n != 2 {
+		t.Fatalf("running = %d, want 2", n)
+	}
+	marked, err := f.m.markedServices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := f.ev.all()
+	for _, site := range []string{"docs", "blog", "wiki"} {
+		if f.m.IsRunning(site) {
+			continue
+		}
+		if slices.Contains(marked, site) {
+			t.Errorf("marker left for refused site %q", site)
+		}
+		if countOf(evs, "ensure "+site) != countOf(evs, "delete "+site) {
+			t.Errorf("definition left for refused site %q (events %v)", site, evs)
+		}
+	}
+}
