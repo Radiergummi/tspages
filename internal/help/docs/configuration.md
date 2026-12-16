@@ -234,7 +234,9 @@ is the usual app grant on the host's tag, with no `ip`. Add one `svc:<site>` gra
 
 When a site starts as a service, tspages deletes the site's old device, because Tailscale won't
 create `svc:<site>` while a device with that name exists (409). Logging the device out doesn't free
-the name. Until the device is gone, the site shows "Name held by an old device".
+the name. Until the device is gone, the site shows "Name held by an old device". If the control
+plane can't serve the site (for example because it has no tags), tspages leaves the old device and
+its state alone and reports the error instead.
 
 tspages deletes only the device that the site's own tsnet state (`<state_dir>/sites/<site>`) is
 logged in as, never a device it finds by name, and never the control plane. A site whose state
@@ -244,7 +246,7 @@ the site starts serving on its next deploy or restart.
 
 ### Turning services mode off
 
-With API access, tspages deletes the `svc:<site>` definitions it created (comment
+With API access, tspages deletes the `svc:<site>` definitions it created for its own sites (comment
 `managed-by: tspages`) on the next start, and the sites come back as devices. Without API
 access, delete `svc:<site>` in the admin console and remove `<state_dir>/services/<site>`. Until
 then the site stays stopped (its health shows it stopped), and tspages logs which definition to

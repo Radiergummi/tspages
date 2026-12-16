@@ -192,9 +192,15 @@ func (m *Manager) EnsureServer(site string) error {
 
 			m.mu.Lock()
 			existing.defErr = defErr
+			stopped := m.servers[site] != existing
 			delete(m.starting, site)
 			close(ch)
 			m.mu.Unlock()
+			// StopServer retired the site meanwhile and may have deleted the
+			// definition before it was recreated here.
+			if stopped {
+				m.deleteDefinition(site)
+			}
 			return nil
 		}
 		// Public status changed — close old server, fall through to start new one.
@@ -318,7 +324,12 @@ func (m *Manager) StopServer(site string) error {
 	m.mu.Lock()
 	ss, ok := m.servers[site]
 	if !ok {
+		_, starting := m.starting[site]
 		m.mu.Unlock()
+		// A service site that failed to listen still has its definition.
+		if m.services && !starting && m.hasMarker(site) {
+			m.deleteDefinition(site)
+		}
 		return nil
 	}
 	delete(m.servers, site)
@@ -337,7 +348,11 @@ func (m *Manager) StartExistingSites() error {
 	if err != nil {
 		return fmt.Errorf("listing sites: %w", err)
 	}
-	m.releaseServiceNames()
+	names := make([]string, 0, len(sites))
+	for _, s := range sites {
+		names = append(names, s.Name)
+	}
+	m.releaseServiceNames(names)
 	limit := 1
 	if m.services {
 		limit = 4

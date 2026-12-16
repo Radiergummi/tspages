@@ -99,14 +99,16 @@ func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {
 
 // startServiceSite serves a private site as svc:<site> on the control plane.
 // A failed definition is recorded; the site listens anyway, so it serves as
-// soon as the definition is fixed.
+// soon as the definition is fixed. It listens before defining the service,
+// because defining it deletes the site's old device: a host that can't
+// serve the site must leave that device alone.
 func (m *Manager) startServiceSite(site string) (*siteServer, error) {
-	defErr := m.ensureDefinition(site)
-
 	ln, fqdn, err := m.host.ListenService(site, 443, true)
 	if err != nil {
 		return nil, fmt.Errorf("listen for service site %q: %w", site, err)
 	}
+
+	defErr := m.ensureDefinition(site)
 
 	handler := serve.NewHandler(m.store, site, m.dnsSuffix, m.defaults)
 	handler.SetPublic(false)

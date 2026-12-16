@@ -169,8 +169,10 @@ func (m *Manager) retire(site string, old *siteServer) error {
 
 // releaseServiceNames deletes the definitions of sites that were served as
 // services, when services mode is off. Sites whose definition remains keep
-// their marker and are refused by EnsureServer.
-func (m *Manager) releaseServiceNames() {
+// their marker and are refused by EnsureServer. Managed definitions count
+// only for the given local sites, so another tspages instance's services in
+// the same tailnet are left alone.
+func (m *Manager) releaseServiceNames(local []string) {
 	if m.services || m.definitions == nil {
 		return
 	}
@@ -188,6 +190,7 @@ func (m *Manager) releaseServiceNames() {
 		}
 		slog.Log(context.Background(), level, "listing service definitions failed", "component", "multihost", "err", err)
 	}
+	managed = slices.DeleteFunc(managed, func(site string) bool { return !slices.Contains(local, site) })
 	for _, site := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(sites, managed)))) {
 		m.deleteDefinition(site)
 	}

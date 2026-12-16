@@ -202,6 +202,31 @@ func TestFlip_PublicToPrivate_DeletesOldDevice(t *testing.T) {
 	}
 }
 
+func TestFlip_PublicToPrivate_ListenFailureKeepsOldDevice(t *testing.T) {
+	f := newServicesFixture(t, true, true)
+	f.useNodeFake()
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	writeState(t, f.m.stateDir, "docs", "n9")
+
+	f.host.listenErr = errors.New("untagged service host")
+	setPublic(t, f.store, "docs", "d2", false)
+	if err := f.m.EnsureServer("docs"); err == nil {
+		t.Fatal("EnsureServer succeeded, want listen error")
+	}
+
+	for _, ev := range f.ev.all() {
+		if ev == "delete device n9" || ev == "ensure docs" {
+			t.Errorf("events = %v, want old device kept and no service defined", f.ev.all())
+			break
+		}
+	}
+	if !exists(filepath.Join(f.m.stateDir, "sites", "docs")) {
+		t.Error("state dir was removed")
+	}
+}
+
 func TestSiteNodeID(t *testing.T) {
 	a := ipn.LoginProfile{ID: "a", Key: "profile-a", NodeID: "nA"}
 	b := ipn.LoginProfile{ID: "b", Key: "profile-b", NodeID: "nB"}
@@ -693,4 +718,90 @@ func TestModeOff_MissingScopeWithoutMarkers_LogsDebug(t *testing.T) {
 			t.Errorf("missing scope with a marker not warned: %s", l)
 		}
 	})
+}
+
+func TestModeOff_WithAPI_KeepsOtherInstancesDefinitions(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+	f.defs.managed = []string{"docs", "other"}
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	evs := f.ev.all()
+	if countOf(evs, "delete docs") != 1 {
+		t.Errorf("events = %v, want the local site's definition deleted", evs)
+	}
+	if countOf(evs, "delete other") != 0 {
+		t.Errorf("events = %v, want no delete of a site this instance doesn't have", evs)
+	}
+}
+
+func TestServicesMode_StopNotRunningSiteDeletesDefinition(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	markFile(t, f, "docs")
+
+	if err := f.m.StopServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+
+	if countOf(f.ev.all(), "delete docs") != 1 {
+		t.Errorf("events = %v, want the definition deleted", f.ev.all())
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("marker remains")
+	}
+}
+
+// blockingEnsureDefs blocks Ensure until release is closed.
+type blockingEnsureDefs struct {
+	*fakeDefs
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (d *blockingEnsureDefs) Ensure(ctx context.Context, site string) error {
+	close(d.entered)
+	<-d.release
+	return d.fakeDefs.Ensure(ctx, site)
+}
+
+func TestServicesMode_StopDuringDefinitionRetryDeletesDefinition(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.defs.ensureErr = errors.New("service limit reached")
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.defs.ensureErr = nil
+	bd := &blockingEnsureDefs{fakeDefs: f.defs, entered: make(chan struct{}), release: make(chan struct{})}
+	f.m.definitions = bd
+	done := make(chan error)
+	go func() { done <- f.m.EnsureServer("docs") }()
+	<-bd.entered
+	if err := f.m.StopServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	close(bd.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	evs := f.ev.all()
+	lastEnsure, lastDelete := -1, -1
+	for i, e := range evs {
+		switch e {
+		case "ensure docs":
+			lastEnsure = i
+		case "delete docs":
+			lastDelete = i
+		}
+	}
+	if lastDelete < lastEnsure {
+		t.Errorf("events = %v, want the definition deleted after the retry recreated it", evs)
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("marker remains")
+	}
 }

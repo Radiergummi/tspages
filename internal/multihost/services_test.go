@@ -88,9 +88,13 @@ type fakeHost struct {
 	calls     []listenCall
 	listeners map[uint16]*trackedListener
 	closed    bool
+	listenErr error
 }
 
 func (h *fakeHost) ListenService(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
+	if h.listenErr != nil {
+		return nil, "", h.listenErr
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, "", err
@@ -245,8 +249,8 @@ func TestServicesMode_PrivateSiteUsesService(t *testing.T) {
 		t.Errorf("ListenService calls = %v, want %v", got, want)
 	}
 	evs := f.ev.all()
-	if len(evs) == 0 || evs[0] != "ensure docs" {
-		t.Errorf("events = %v, want Ensure first", evs)
+	if !before(evs, "listen docs:443", "ensure docs") || !before(evs, "ensure docs", "listen docs:80") {
+		t.Errorf("events = %v, want listen on 443, Ensure, then listen on 80", evs)
 	}
 	if f.nodes.count() != 0 {
 		t.Errorf("node starter called %d times, want 0", f.nodes.count())

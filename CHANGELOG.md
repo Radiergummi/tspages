@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   site. Public sites keep their own device, and Tailscale's default limit is 10 services per
   tailnet. In this mode, the site page, the site health endpoint, the deploy response and
   `tspages deploy` show whether a site's service is approved, pending approval, blocked by an old
-  device holding the name, or failed. See the configuration docs ("Services mode").
+  device holding the name, or failed. Turning services mode off removes only the services of this
+  instance's own sites, so other tspages instances in the same tailnet keep theirs. See the
+  configuration docs ("Services mode").
 
 ## [0.8.0] - 2026-12-16
 
