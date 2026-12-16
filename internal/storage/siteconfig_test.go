@@ -128,15 +128,13 @@ func TestParseSiteConfig_Invalid(t *testing.T) {
 	}
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 func TestWriteReadDeploymentConfig(t *testing.T) {
 	s := New(t.TempDir())
 	s.CreateDeployment("docs", "aaa11111")
 
 	analytics := true
 	cfg := SiteConfig{
-		SPARouting:   boolPtr(true),
+		SPARouting:   new(true),
 		Analytics:    &analytics,
 		NotFoundPage: "404.html",
 		Headers: map[string]map[string]string{
@@ -187,7 +185,7 @@ func TestReadCurrentDeploymentConfig(t *testing.T) {
 	s.MarkComplete("docs", "aaa11111")
 	s.ActivateDeployment("docs", "aaa11111")
 
-	cfg := SiteConfig{SPARouting: boolPtr(true)}
+	cfg := SiteConfig{SPARouting: new(true)}
 	if err := s.WriteDeploymentConfig("docs", "aaa11111", cfg); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -215,8 +213,8 @@ func TestReadCurrentDeploymentConfig_NoDeployment(t *testing.T) {
 
 func TestSiteConfig_Merge(t *testing.T) {
 	defaults := SiteConfig{
-		SPARouting:   boolPtr(true),
-		Analytics:    boolPtr(true),
+		SPARouting:   new(true),
+		Analytics:    new(true),
 		NotFoundPage: "404.html",
 		Headers: map[string]map[string]string{
 			"/*": {"X-Frame-Options": "DENY", "Cache-Control": "no-store"},
@@ -225,8 +223,8 @@ func TestSiteConfig_Merge(t *testing.T) {
 
 	// Deployment overrides SPA and analytics, adds a header path
 	deploy := SiteConfig{
-		SPARouting: boolPtr(false),
-		Analytics:  boolPtr(false),
+		SPARouting: new(false),
+		Analytics:  new(false),
 		Headers: map[string]map[string]string{
 			"/assets/*": {"Cache-Control": "public, max-age=86400"},
 		},
@@ -253,8 +251,8 @@ func TestSiteConfig_Merge(t *testing.T) {
 
 func TestSiteConfig_Merge_EmptyDeployment(t *testing.T) {
 	defaults := SiteConfig{
-		SPARouting: boolPtr(true),
-		Analytics:  boolPtr(true),
+		SPARouting: new(true),
+		Analytics:  new(true),
 		IndexPage:  "home.html",
 	}
 	deploy := SiteConfig{} // all zero values
@@ -272,7 +270,7 @@ func TestSiteConfig_Merge_EmptyDeployment(t *testing.T) {
 }
 
 func TestSiteConfig_Merge_EmptyDefaults(t *testing.T) {
-	deploy := SiteConfig{SPARouting: boolPtr(true), IndexPage: "app.html"}
+	deploy := SiteConfig{SPARouting: new(true), IndexPage: "app.html"}
 	defaults := SiteConfig{}
 
 	merged := deploy.Merge(defaults)
@@ -623,14 +621,14 @@ func TestParseSiteConfig_DirectoryListing(t *testing.T) {
 }
 
 func TestSiteConfig_Merge_DirectoryListing(t *testing.T) {
-	defaults := SiteConfig{DirectoryListing: boolPtr(true)}
+	defaults := SiteConfig{DirectoryListing: new(true)}
 	deploy := SiteConfig{}
 	merged := deploy.Merge(defaults)
 	if merged.DirectoryListing == nil || *merged.DirectoryListing != true {
 		t.Error("should inherit directory_listing from defaults")
 	}
 
-	deploy2 := SiteConfig{DirectoryListing: boolPtr(false)}
+	deploy2 := SiteConfig{DirectoryListing: new(false)}
 	merged2 := deploy2.Merge(defaults)
 	if merged2.DirectoryListing == nil || *merged2.DirectoryListing != false {
 		t.Error("deployment should override directory_listing")
@@ -826,14 +824,14 @@ func TestParseSiteConfig_PublicEmpty(t *testing.T) {
 }
 
 func TestSiteConfig_Merge_Public(t *testing.T) {
-	defaults := SiteConfig{Public: boolPtr(false)}
+	defaults := SiteConfig{Public: new(false)}
 	deploy := SiteConfig{}
 	merged := deploy.Merge(defaults)
 	if merged.Public == nil || *merged.Public != false {
 		t.Error("should inherit public from defaults")
 	}
 
-	deploy2 := SiteConfig{Public: boolPtr(true)}
+	deploy2 := SiteConfig{Public: new(true)}
 	merged2 := deploy2.Merge(defaults)
 	if merged2.Public == nil || *merged2.Public != true {
 		t.Error("deployment should override public")
@@ -950,7 +948,7 @@ func TestParseSiteConfig_FormsEmpty(t *testing.T) {
 func TestValidateSiteConfig_FormsValid(t *testing.T) {
 	cfg := SiteConfig{
 		Forms: &FormsConfig{
-			Enabled: boolPtr(true),
+			Enabled: new(true),
 			Endpoints: []FormEndpoint{
 				{
 					Path: "/contact",
@@ -1088,7 +1086,7 @@ func TestValidateSiteConfig_FormsInvalidAggregate(t *testing.T) {
 
 func TestSiteConfig_Merge_FormsEnabled(t *testing.T) {
 	defaults := SiteConfig{
-		Forms: &FormsConfig{Enabled: boolPtr(true)},
+		Forms: &FormsConfig{Enabled: new(true)},
 	}
 
 	// nil Forms inherits from defaults
@@ -1100,7 +1098,7 @@ func TestSiteConfig_Merge_FormsEnabled(t *testing.T) {
 
 	// non-nil Forms overrides
 	deploy2 := SiteConfig{
-		Forms: &FormsConfig{Enabled: boolPtr(false)},
+		Forms: &FormsConfig{Enabled: new(false)},
 	}
 	merged2 := deploy2.Merge(defaults)
 	if merged2.Forms == nil || merged2.Forms.Enabled == nil || *merged2.Forms.Enabled != false {
@@ -1121,7 +1119,7 @@ func TestValidateSiteConfig_FormSubmissionWebhookEvent(t *testing.T) {
 func TestSiteConfig_Merge_FormsEndpoints(t *testing.T) {
 	defaults := SiteConfig{
 		Forms: &FormsConfig{
-			Enabled:   boolPtr(true),
+			Enabled:   new(true),
 			Endpoints: []FormEndpoint{{Path: "/default-form"}},
 		},
 	}
@@ -1136,7 +1134,7 @@ func TestSiteConfig_Merge_FormsEndpoints(t *testing.T) {
 	// non-nil Forms overrides entirely
 	deploy2 := SiteConfig{
 		Forms: &FormsConfig{
-			Enabled:   boolPtr(true),
+			Enabled:   new(true),
 			Endpoints: []FormEndpoint{{Path: "/contact"}},
 		},
 	}
@@ -1150,7 +1148,7 @@ func TestSiteConfig_Merge_FormsEndpoints(t *testing.T) {
 	if len(deploy2.Forms.Endpoints) != 1 {
 		t.Error("Merge allowed mutation of source Forms.Endpoints via merged result")
 	}
-	merged2.Forms.Enabled = boolPtr(false)
+	merged2.Forms.Enabled = new(false)
 	if !*deploy2.Forms.Enabled {
 		t.Error("Merge allowed mutation of source Forms.Enabled via merged result")
 	}

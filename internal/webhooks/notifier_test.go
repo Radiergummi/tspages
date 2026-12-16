@@ -350,7 +350,7 @@ func TestNotifier_SemaphoreDrop(t *testing.T) {
 	cfg := storage.SiteConfig{WebhookURL: srv.URL}
 
 	// Fill the semaphore (capacity 20).
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		n.Fire("deploy.success", "docs", cfg, nil)
 	}
 

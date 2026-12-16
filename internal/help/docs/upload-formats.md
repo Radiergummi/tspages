@@ -17,7 +17,7 @@ needed as a fallback.
 | **tar**    | `tar cf site.tar . && curl --upload-file site.tar ...`        |
 
 Archives should contain files directly at the root (not wrapped in a parent directory). tar entries
-with symlinks or hardlinks are rejected.
+with symlinks or hardlinks are rejected, and so are archives with more than 100,000 entries.
 
 ## Single files
 

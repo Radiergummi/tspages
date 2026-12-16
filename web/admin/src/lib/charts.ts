@@ -493,7 +493,7 @@ export function treemap<T extends Record<string, unknown>>(
   key: keyof T & string,
   label: keyof T & string,
   theme: Theme,
-): Chart | undefined {
+): Chart<"treemap", T[]> | undefined {
   if (!node || !tree.length) {
     return;
   }

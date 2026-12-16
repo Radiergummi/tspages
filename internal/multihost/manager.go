@@ -2,8 +2,10 @@ package multihost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -15,16 +17,18 @@ import (
 	"tspages/internal/storage"
 	"tspages/internal/telemetry"
 	"tspages/internal/tsadapter"
+	"tspages/internal/web"
 
 	"tailscale.com/tsnet"
 )
 
 type siteServer struct {
-	ts       *tsnet.Server
-	httpSrv  *http.Server
-	handler  *serve.Handler
-	closer   func() error // if set, used instead of default close logic
-	isPublic bool
+	ts          *tsnet.Server
+	httpSrv     *http.Server
+	redirectSrv *http.Server // HTTP-to-HTTPS redirect on port 80; nil if it failed to listen
+	handler     *serve.Handler
+	closer      func() error // if set, used instead of default close logic
+	isPublic    bool
 }
 
 func (ss *siteServer) Close() error {
@@ -35,6 +39,11 @@ func (ss *siteServer) Close() error {
 	defer cancel()
 	if err := ss.httpSrv.Shutdown(ctx); err != nil {
 		slog.Warn("graceful shutdown failed", "component", "multihost", "err", err)
+	}
+	if ss.redirectSrv != nil {
+		if err := ss.redirectSrv.Shutdown(ctx); err != nil {
+			slog.Warn("graceful shutdown of redirect server failed", "component", "multihost", "err", err)
+		}
 	}
 	return ss.ts.Close()
 }
@@ -193,19 +202,38 @@ func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
 		return nil, fmt.Errorf("listen for site %q: %w", site, err)
 	}
 
-	httpSrv := &http.Server{Handler: h}
+	httpSrv := web.NewServer(h)
 	go func() {
 		if public {
 			slog.Info("site listening", "component", "multihost", "site", site, "url", "https://"+site, "public", true)
 		} else {
 			slog.Info("site listening", "component", "multihost", "site", site, "url", "https://"+site)
 		}
-		if err := httpSrv.Serve(ln); err != http.ErrServerClosed {
+		if err := httpSrv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("site serve error", "component", "multihost", "site", site, "err", err)
 		}
 	}()
 
-	return &siteServer{ts: srv, httpSrv: httpSrv, handler: handler, isPublic: public}, nil
+	// Browsers try plain HTTP first when someone types a short name like
+	// "docs/", so redirect port 80 to HTTPS on the full MagicDNS name.
+	// This listener is tailnet-only, even for public sites.
+	var redirectSrv *http.Server
+	if httpLn, err := srv.Listen("tcp", ":80"); err != nil {
+		slog.Warn("listening for HTTP redirects failed", "component", "multihost", "site", site, "err", err)
+	} else {
+		fqdn := ""
+		if m.dnsSuffix != "" {
+			fqdn = site + "." + m.dnsSuffix
+		}
+		redirectSrv = web.NewServer(web.HTTPSRedirect(fqdn))
+		go func() {
+			if err := redirectSrv.Serve(httpLn); !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("site redirect serve error", "component", "multihost", "site", site, "err", err)
+			}
+		}()
+	}
+
+	return &siteServer{ts: srv, httpSrv: httpSrv, redirectSrv: redirectSrv, handler: handler, isPublic: public}, nil
 }
 
 // StopServer shuts down and removes the tsnet server for the given site.
@@ -258,9 +286,7 @@ func (m *Manager) RunningCount() int {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	snapshot := make(map[string]*siteServer, len(m.servers))
-	for name, ss := range m.servers {
-		snapshot[name] = ss
-	}
+	maps.Copy(snapshot, m.servers)
 	m.servers = make(map[string]*siteServer)
 	m.mu.Unlock()
 

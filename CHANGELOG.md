@@ -22,14 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `not_found_page`, `trailing_slash`).
 - tspages now starts without a config file at the default path, using defaults and environment
   variables.
+- Sites and the control plane redirect plain HTTP on port 80 to HTTPS on their full MagicDNS name,
+  so typing a short name like `docs/` into a browser works. Allow port 80 in your tailnet grant to
+  use it (`"ip": ["80", "443"]`).
 
 ### Changed
 
+- **Breaking:** the Docker image runs as the unprivileged user `tspages` (UID 10001) instead of
+  root. Existing volumes and bind mounts are owned by root and must be handed over once before
+  upgrading; see the Docker section of the configuration docs for the command.
+- The Docker image reports its release version (`tspages version`) instead of `dev`.
 - **Breaking:** environment variables now take precedence over `tspages.toml`. Previously a value
   in the config file silently shadowed the matching environment variable.
 - `[defaults]` values are validated at startup: invalid `trailing_slash`, `index_page`,
   `not_found_page`, `headers`, or `redirects` values -- from the environment or the config file --
   now fail startup instead of being silently ignored.
+- Archives with more than 100,000 entries (files and directories) are rejected, so an upload can't
+  fill the disk with empty files.
+- Sites and the control plane close connections that take longer than 10 seconds to send their
+  request headers, or that stay idle for more than 2 minutes. This protects public (Funnel) sites
+  from clients that open connections and never finish their request.
 - Building tspages from source now requires Go 1.27.4 or newer, as required by the updated
   Tailscale client library (v1.106).
 
@@ -41,6 +53,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to another host: trailing-slash normalization, clean-URL redirects, redirect rules with a `*`
   splat target, and the redirect after a form submission all produced protocol-relative `Location`
   headers. Those redirects now always stay on the site.
+- Release binaries and the Docker image are built with Go 1.27.5, which fixes a standard-library
+  vulnerability in HTTP/2 handling ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)).
+- Archives containing a file or directory whose name starts with two dots, such as `..config`, were
+  rejected as path traversal. They now deploy; such files are still not served.
+- A failed write of an extracted archive file (for example, a full disk) could go unnoticed and
+  leave a truncated file in the deployment. The deployment now fails instead.
+- A request that arrived while a deployment was being activated could be answered with a mix of
+  the old and the new deployment's state, such as a wrong 404 or a stale `304 Not Modified`.
 
 ## [0.7.0] - 2026-03-06
 

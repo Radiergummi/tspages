@@ -49,17 +49,15 @@ func reqWithAuthBody(method, url, contentType, body string, caps []auth.Cap, id 
 	return r.WithContext(ctx)
 }
 
-func boolPtr(v bool) *bool { return &v }
-
 func formsEnabledConfig() storage.SiteConfig {
 	return storage.SiteConfig{
-		Forms: &storage.FormsConfig{Enabled: boolPtr(true)},
+		Forms: &storage.FormsConfig{Enabled: new(true)},
 	}
 }
 
 func formsDisabledConfig() storage.SiteConfig {
 	return storage.SiteConfig{
-		Forms: &storage.FormsConfig{Enabled: boolPtr(false)},
+		Forms: &storage.FormsConfig{Enabled: new(false)},
 	}
 }
 

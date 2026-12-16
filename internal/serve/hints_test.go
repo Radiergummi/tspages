@@ -115,7 +115,7 @@ func TestExtractHints(t *testing.T) {
 func TestExtractHints_MaxLimit(t *testing.T) {
 	var links strings.Builder
 	links.WriteString("<html><head>")
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		links.WriteString(`<link rel="stylesheet" href="/style` + strings.Repeat("x", i) + `.css">`)
 	}
 	links.WriteString("</head></html>")

@@ -42,6 +42,11 @@ Because of this, site names must follow DNS label rules:
 The control plane hostname defaults to `pages` but is configurable via `tailscale.hostname` in the
 server config.
 
+Every site and the control plane serve HTTPS on port 443. Port 80 redirects to HTTPS on the full
+name, so typing a short name like `docs/` into a browser lands on `https://docs.your-tailnet.ts.net/`.
+The redirect needs a grant that allows port 80; it is only reachable from the tailnet, even for
+public sites.
+
 ## Deployments
 
 A deployment is a snapshot of your site's files at a point in time. When you deploy, tspages:

@@ -184,12 +184,10 @@ func TestEnsureServer_ConcurrentSameSite(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			m.EnsureServer("docs")
-		}()
+		})
 	}
 	wg.Wait()
 

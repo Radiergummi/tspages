@@ -75,16 +75,25 @@ type Handler struct {
 	defaults  storage.SiteConfig
 	public    atomic.Bool
 
-	mu               sync.RWMutex
-	resolved         bool // true once resolve() has run; cleared by InvalidateConfig
-	cachedID         string
-	cachedRoot       string // resolved content root (no symlinks)
-	cachedCfg        storage.SiteConfig
-	hintCache        map[string][]string
-	cachedFiles      map[string]struct{}
-	cachedDirs       map[string]struct{} // inferred from file paths
-	sortedHeaderPats []string            // pre-sorted header patterns from cachedCfg
-	cached404Body    []byte              // custom 404 page content (nil = use default)
+	mu      sync.Mutex // serializes resolve and InvalidateConfig
+	current atomic.Pointer[deployment]
+}
+
+// deployment is a snapshot of a site's active deployment, built by resolve().
+// Apart from the hint cache it is never modified, and a request uses one
+// snapshot throughout, so a concurrent activation can't mix the state of two
+// deployments into one response.
+type deployment struct {
+	id         string // empty when the site has no active deployment
+	root       string // resolved content root (no symlinks)
+	cfg        storage.SiteConfig
+	files      map[string]struct{} // nil when the file index is unavailable
+	dirs       map[string]struct{} // inferred from file paths
+	headerPats []string            // pre-sorted header patterns from cfg
+	notFound   []byte              // custom 404 page content (nil = use default)
+
+	hintsMu sync.Mutex
+	hints   map[string][]string
 }
 
 // isUnderRoot reports whether path is equal to root or a child of it.
@@ -94,9 +103,9 @@ func isUnderRoot(path, root string) bool {
 
 // fileExists reports whether filePath exists as a regular file, using the
 // in-memory index when available and falling back to os.Stat otherwise.
-func (h *Handler) fileExists(filePath, fullPath string) bool {
-	if h.cachedFiles != nil {
-		_, ok := h.cachedFiles[filePath]
+func (d *deployment) fileExists(filePath, fullPath string) bool {
+	if d.files != nil {
+		_, ok := d.files[filePath]
 		return ok
 	}
 	_, err := os.Stat(fullPath)
@@ -104,47 +113,44 @@ func (h *Handler) fileExists(filePath, fullPath string) bool {
 }
 
 func NewHandler(store *storage.Store, site, dnsSuffix string, defaults storage.SiteConfig) *Handler {
-	return &Handler{store: store, site: site, dnsSuffix: dnsSuffix, defaults: defaults,
-		cachedCfg: storage.SiteConfig{}.Merge(defaults)}
+	return &Handler{store: store, site: site, dnsSuffix: dnsSuffix, defaults: defaults}
 }
 
 // SetPublic marks this handler as serving a public (Funnel) site.
 // When public, anonymous requests bypass the CanView check.
 func (h *Handler) SetPublic(b bool) { h.public.Store(b) }
 
-// resolve returns the cached deployment state, resolving it on first call or
-// after InvalidateConfig. All filesystem lookups (Readlink, EvalSymlinks on
+// resolve returns the current deployment snapshot, loading it on first call
+// or after InvalidateConfig. All filesystem lookups (Readlink, EvalSymlinks on
 // the site root, ReadDeploymentConfig) happen here and are cached until the
-// next invalidation.
-func (h *Handler) resolve() (deployID, resolvedRoot string, cfg storage.SiteConfig, ok bool) {
-	h.mu.RLock()
-	if h.resolved {
-		id, root, c := h.cachedID, h.cachedRoot, h.cachedCfg
-		h.mu.RUnlock()
-		return id, root, c, id != ""
+// next invalidation. The snapshot's id is empty if there is no deployment.
+func (h *Handler) resolve() *deployment {
+	if d := h.current.Load(); d != nil {
+		return d
 	}
-	h.mu.RUnlock()
-
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.resolved {
-		return h.cachedID, h.cachedRoot, h.cachedCfg, h.cachedID != ""
+	if d := h.current.Load(); d != nil {
+		return d
 	}
+	d := h.load()
+	h.current.Store(d)
+	return d
+}
+
+func (h *Handler) load() *deployment {
+	none := &deployment{cfg: storage.SiteConfig{}.Merge(h.defaults)}
 
 	id, err := h.store.CurrentDeployment(h.site)
 	if err != nil {
-		h.resolved = true
-		h.cachedID = ""
-		return "", "", h.cachedCfg, false
+		return none
 	}
 
 	root := h.store.SiteRoot(h.site)
 	rr, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		slog.Error("resolving site root", "component", "serve", "site", h.site, "err", err)
-		h.resolved = true
-		h.cachedID = ""
-		return "", "", h.cachedCfg, false
+		return none
 	}
 
 	deployCfg, err := h.store.ReadDeploymentConfig(h.site, id)
@@ -155,7 +161,7 @@ func (h *Handler) resolve() (deployID, resolvedRoot string, cfg storage.SiteConf
 	if err != nil {
 		slog.Error("reading site config", "component", "serve", "site", h.site, "err", err)
 	}
-	merged := deployCfg.Merge(siteCfg).Merge(h.defaults)
+	d := &deployment{id: id, root: rr, cfg: deployCfg.Merge(siteCfg).Merge(h.defaults)}
 
 	if files, err := h.store.ReadFileIndex(h.site, id); err == nil {
 		m := make(map[string]struct{}, len(files))
@@ -171,78 +177,61 @@ func (h *Handler) resolve() (deployID, resolvedRoot string, cfg storage.SiteConf
 				dir = filepath.Dir(dir)
 			}
 		}
-		h.cachedFiles = m
-		h.cachedDirs = dirs
+		d.files = m
+		d.dirs = dirs
 	}
 
 	// Pre-sort header patterns so applyHeaders avoids per-request allocation + sort.
-	if len(merged.Headers) > 0 {
-		pats := make([]string, 0, len(merged.Headers))
-		for p := range merged.Headers {
+	if len(d.cfg.Headers) > 0 {
+		pats := make([]string, 0, len(d.cfg.Headers))
+		for p := range d.cfg.Headers {
 			pats = append(pats, p)
 		}
 		sort.Strings(pats)
-		h.sortedHeaderPats = pats
-	} else {
-		h.sortedHeaderPats = nil
+		d.headerPats = pats
 	}
 
 	// Cache custom 404 body so serve404 avoids per-request os.ReadFile.
-	h.cached404Body = nil
-	notFoundPage := merged.NotFoundPage
+	notFoundPage := d.cfg.NotFoundPage
 	if notFoundPage == "" {
 		notFoundPage = "404.html"
 	}
-	if h.cachedFiles != nil {
-		if _, ok := h.cachedFiles[notFoundPage]; ok {
-			if body, err := os.ReadFile(filepath.Join(rr, notFoundPage)); err == nil {
-				h.cached404Body = body
-			}
+	if d.files == nil || d.fileExists(notFoundPage, "") {
+		if body, err := os.ReadFile(filepath.Join(rr, notFoundPage)); err == nil {
+			d.notFound = body
 		}
-	} else if body, err := os.ReadFile(filepath.Join(rr, notFoundPage)); err == nil {
-		h.cached404Body = body
 	}
 
-	h.cachedID = id
-	h.cachedRoot = rr
-	h.cachedCfg = merged
-	h.hintCache = nil
-	h.resolved = true
-	return id, rr, merged, true
+	return d
 }
 
 // InvalidateConfig clears the cached deployment state so the next request
 // re-reads the deployment ID, content root, and config from disk.
 // Called by the multihost manager after a deployment is activated.
 func (h *Handler) InvalidateConfig() {
+	// Taking mu waits for an in-flight resolve, so it can't store a
+	// snapshot of the old deployment after this invalidation.
 	h.mu.Lock()
-	h.resolved = false
-	h.cachedID = ""
-	h.cachedRoot = ""
-	h.cachedCfg = storage.SiteConfig{}.Merge(h.defaults)
-	h.hintCache = nil
-	h.cachedFiles = nil
-	h.cachedDirs = nil
-	h.sortedHeaderPats = nil
-	h.cached404Body = nil
+	h.current.Store(nil)
 	h.mu.Unlock()
 }
 
 // Config returns the current merged SiteConfig. Safe to call from other goroutines.
 func (h *Handler) Config() storage.SiteConfig {
-	_, _, cfg, _ := h.resolve()
-	return cfg
+	return h.resolve().cfg
 }
 
 // AnalyticsEnabled reports whether analytics recording is enabled for the
 // current deployment's merged config. Safe to call from other goroutines.
 func (h *Handler) AnalyticsEnabled() bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if h.cachedCfg.Analytics == nil {
+	cfg := storage.SiteConfig{}.Merge(h.defaults)
+	if d := h.current.Load(); d != nil {
+		cfg = d.cfg
+	}
+	if cfg.Analytics == nil {
 		return true
 	}
-	return *h.cachedCfg.Analytics
+	return *cfg.Analytics
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -252,15 +241,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deploymentID, resolvedRoot, cfg, ok := h.resolve()
-	if !ok {
+	d := h.resolve()
+	if d.id == "" {
 		h.servePlaceholder(w)
 		return
 	}
 
 	// Fast-path 304: if the client's ETag matches a known file in the
 	// current deployment, return 304 without any disk I/O.
-	if inm := r.Header.Get("If-None-Match"); inm != "" && h.cachedFiles != nil {
+	if inm := r.Header.Get("If-None-Match"); inm != "" && d.files != nil {
 		if tag, ok := strings.CutPrefix(inm, `"`); ok {
 			if tag, ok = strings.CutSuffix(tag, `"`); ok {
 				// Strip encoding suffix added for compressed variants
@@ -269,8 +258,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					tag = strings.TrimSuffix(tag, s)
 				}
 				if id, fp, ok := strings.Cut(tag, ":"); ok {
-					if id == deploymentID {
-						if _, exists := h.cachedFiles[fp]; exists {
+					if id == d.id {
+						if _, exists := d.files[fp]; exists {
 							w.Header().Set("ETag", inm)
 							w.Header().Set("Cache-Control", defaultCacheControl(fp))
 							if ct := mime.TypeByExtension(filepath.Ext(fp)); isCompressible(ct) {
@@ -286,18 +275,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check redirects before file resolution (first match wins).
-	if target, status, ok := h.checkRedirects(r.URL.Path, cfg); ok {
+	if target, status, ok := h.checkRedirects(r.URL.Path, d.cfg); ok {
 		http.Redirect(w, r, target, status)
 		return
 	}
 
 	// Trailing slash normalization (before file resolution).
-	if target, ok := checkTrailingSlash(r.URL.Path, cfg.TrailingSlash); ok {
+	if target, ok := checkTrailingSlash(r.URL.Path, d.cfg.TrailingSlash); ok {
 		http.Redirect(w, r, web.LocalPath(target), http.StatusMovedPermanently)
 		return
 	}
 
-	cleanURLs := cfg.HTMLExtensions == nil || !*cfg.HTMLExtensions
+	cleanURLs := d.cfg.HTMLExtensions == nil || !*d.cfg.HTMLExtensions
 
 	// Canonical redirect: strip .html/.htm extension when clean URLs are on.
 	if cleanURLs {
@@ -307,7 +296,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	indexPage := cfg.IndexPage
+	indexPage := d.cfg.IndexPage
 	if indexPage == "" {
 		indexPage = "index.html"
 	}
@@ -321,8 +310,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fullPath := filepath.Join(resolvedRoot, filePath)
-	if !isUnderRoot(fullPath, resolvedRoot) {
+	fullPath := filepath.Join(d.root, filePath)
+	if !isUnderRoot(fullPath, d.root) {
 		http.NotFound(w, r)
 		return
 	}
@@ -333,10 +322,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Root is always a directory; the index file check happens in the
 		// isDir branch below, same as any other directory.
 		isDir = true
-	case h.cachedFiles != nil:
-		_, isFile = h.cachedFiles[filePath]
+	case d.files != nil:
+		_, isFile = d.files[filePath]
 		if !isFile {
-			_, isDir = h.cachedDirs[filePath]
+			_, isDir = d.dirs[filePath]
 		}
 	default:
 		if info, err := os.Stat(fullPath); err == nil {
@@ -349,22 +338,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Clean URL fallback: try path + ".html" before SPA/404.
 		if cleanURLs {
 			htmlFilePath := filePath + ".html"
-			if h.fileExists(htmlFilePath, fullPath+".html") {
+			if d.fileExists(htmlFilePath, fullPath+".html") {
 				htmlPath := fullPath + ".html"
-				h.sendEarlyHints(w, deploymentID, htmlFilePath, htmlPath)
+				h.sendEarlyHints(w, d, htmlFilePath, htmlPath)
 				w.Header().Set("Cache-Control", defaultCacheControl(htmlFilePath))
-				h.applyHeaders(w, htmlFilePath, cfg)
-				w.Header().Set("ETag", `"`+deploymentID+":"+htmlFilePath+`"`)
-				h.serveFileCompressed(w, r, htmlFilePath, htmlPath)
+				h.applyHeaders(w, d, htmlFilePath)
+				w.Header().Set("ETag", `"`+d.id+":"+htmlFilePath+`"`)
+				h.serveFileCompressed(w, r, d, htmlFilePath, htmlPath)
 				return
 			}
 		}
 		// SPA fallback or 404
-		if cfg.SPARouting != nil && *cfg.SPARouting {
-			h.serveSPAFallback(w, r, resolvedRoot, deploymentID, indexPage, cfg)
+		if d.cfg.SPARouting != nil && *d.cfg.SPARouting {
+			h.serveSPAFallback(w, r, d, indexPage)
 			return
 		}
-		h.serve404(w)
+		h.serve404(w, d)
 		return
 	}
 
@@ -372,58 +361,58 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isDir {
 		indexFilePath := filepath.Join(filePath, indexPage)
 		dirIndexPath := filepath.Join(fullPath, indexPage)
-		if h.fileExists(indexFilePath, dirIndexPath) {
-			h.sendEarlyHints(w, deploymentID, indexFilePath, dirIndexPath)
+		if d.fileExists(indexFilePath, dirIndexPath) {
+			h.sendEarlyHints(w, d, indexFilePath, dirIndexPath)
 			w.Header().Set("Cache-Control", defaultCacheControl(indexFilePath))
-			h.applyHeaders(w, indexFilePath, cfg)
-			w.Header().Set("ETag", `"`+deploymentID+":"+indexFilePath+`"`)
-			h.serveFileCompressed(w, r, indexFilePath, dirIndexPath)
+			h.applyHeaders(w, d, indexFilePath)
+			w.Header().Set("ETag", `"`+d.id+":"+indexFilePath+`"`)
+			h.serveFileCompressed(w, r, d, indexFilePath, dirIndexPath)
 			return
 		}
 		// No index file — try directory listing
-		if cfg.DirectoryListing != nil && *cfg.DirectoryListing {
+		if d.cfg.DirectoryListing != nil && *d.cfg.DirectoryListing {
 			h.serveDirectoryListing(w, fullPath, r.URL.Path)
 			return
 		}
 		// No index, no listing — SPA fallback or 404
-		if cfg.SPARouting != nil && *cfg.SPARouting {
-			h.serveSPAFallback(w, r, resolvedRoot, deploymentID, indexPage, cfg)
+		if d.cfg.SPARouting != nil && *d.cfg.SPARouting {
+			h.serveSPAFallback(w, r, d, indexPage)
 			return
 		}
-		h.serve404(w)
+		h.serve404(w, d)
 		return
 	}
 
 	// Send early hints for HTML files before setting final response headers.
-	h.sendEarlyHints(w, deploymentID, filePath, fullPath)
+	h.sendEarlyHints(w, d, filePath, fullPath)
 	// Set default Cache-Control before user headers so [headers] config can override.
 	w.Header().Set("Cache-Control", defaultCacheControl(filePath))
-	h.applyHeaders(w, filePath, cfg)
+	h.applyHeaders(w, d, filePath)
 	// Deployments are immutable, so deploymentID:filePath is a stable ETag.
 	// http.ServeFile checks If-None-Match and returns 304 when it matches.
-	w.Header().Set("ETag", `"`+deploymentID+":"+filePath+`"`)
-	h.serveFileCompressed(w, r, filePath, fullPath)
+	w.Header().Set("ETag", `"`+d.id+":"+filePath+`"`)
+	h.serveFileCompressed(w, r, d, filePath, fullPath)
 }
 
-func (h *Handler) serveSPAFallback(w http.ResponseWriter, r *http.Request, resolvedRoot, deploymentID, indexPage string, cfg storage.SiteConfig) {
-	indexPath := filepath.Join(resolvedRoot, indexPage)
-	if !h.fileExists(indexPage, indexPath) {
+func (h *Handler) serveSPAFallback(w http.ResponseWriter, r *http.Request, d *deployment, indexPage string) {
+	indexPath := filepath.Join(d.root, indexPage)
+	if !d.fileExists(indexPage, indexPath) {
 		h.serveDefault404(w)
 		return
 	}
-	h.sendEarlyHints(w, deploymentID, indexPage, indexPath)
+	h.sendEarlyHints(w, d, indexPage, indexPath)
 	w.Header().Set("Cache-Control", defaultCacheControl(indexPage))
-	h.applyHeaders(w, indexPage, cfg)
-	w.Header().Set("ETag", `"`+deploymentID+":"+indexPage+`"`)
-	h.serveFileCompressed(w, r, indexPage, indexPath)
+	h.applyHeaders(w, d, indexPage)
+	w.Header().Set("ETag", `"`+d.id+":"+indexPage+`"`)
+	h.serveFileCompressed(w, r, d, indexPage, indexPath)
 }
 
-func (h *Handler) applyHeaders(w http.ResponseWriter, reqPath string, cfg storage.SiteConfig) {
-	// sortedHeaderPats is pre-sorted in resolve() so that more specific
+func (h *Handler) applyHeaders(w http.ResponseWriter, d *deployment, reqPath string) {
+	// headerPats is pre-sorted in load() so that more specific
 	// patterns (longer, no wildcard) are applied after less specific ones.
-	for _, pattern := range h.sortedHeaderPats {
+	for _, pattern := range d.headerPats {
 		if matchHeaderPath(pattern, "/"+reqPath) {
-			for name, value := range cfg.Headers[pattern] {
+			for name, value := range d.cfg.Headers[pattern] {
 				w.Header().Set(name, value)
 			}
 		}
@@ -495,7 +484,7 @@ func isMixedAlphanumeric(s string) bool {
 // filePath is the deployment-relative path (for cache existence checks);
 // fullPath is the absolute filesystem path.
 // Priority: precompressed .br > precompressed .gz > on-the-fly br > on-the-fly gzip.
-func (h *Handler) serveFileCompressed(w http.ResponseWriter, r *http.Request, filePath, fullPath string) {
+func (h *Handler) serveFileCompressed(w http.ResponseWriter, r *http.Request, d *deployment, filePath, fullPath string) {
 	// Set Vary unconditionally for compressible types so caches know the
 	// response can differ by encoding, even when served uncompressed.
 	if ct := mime.TypeByExtension(filepath.Ext(fullPath)); isCompressible(ct) {
@@ -506,12 +495,12 @@ func (h *Handler) serveFileCompressed(w http.ResponseWriter, r *http.Request, fi
 	gz := acceptsGzip(r)
 
 	// Prefer precompressed files (higher compression quality than on-the-fly).
-	if br && h.fileExists(filePath+".br", fullPath+".br") {
+	if br && d.fileExists(filePath+".br", fullPath+".br") {
 		if servePrecompressed(w, r, fullPath, ".br", "br") {
 			return
 		}
 	}
-	if gz && h.fileExists(filePath+".gz", fullPath+".gz") {
+	if gz && d.fileExists(filePath+".gz", fullPath+".gz") {
 		if servePrecompressed(w, r, fullPath, ".gz", "gzip") {
 			return
 		}
@@ -889,8 +878,8 @@ func checkTrailingSlash(reqPath, mode string) (string, bool) {
 		}
 	}
 	if mode == "remove" {
-		if strings.HasSuffix(reqPath, "/") {
-			return strings.TrimSuffix(reqPath, "/"), true
+		if before, ok := strings.CutSuffix(reqPath, "/"); ok {
+			return before, true
 		}
 	}
 	return "", false
@@ -912,12 +901,12 @@ func cleanURLRedirect(reqPath string) (string, bool) {
 	return strings.TrimSuffix(reqPath, path.Ext(reqPath)), true
 }
 
-func (h *Handler) serve404(w http.ResponseWriter) {
-	if h.cached404Body != nil {
+func (h *Handler) serve404(w http.ResponseWriter, d *deployment) {
+	if d.notFound != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, no-cache, stale-while-revalidate=60")
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write(h.cached404Body)
+		_, _ = w.Write(d.notFound)
 		return
 	}
 	h.serveDefault404(w)

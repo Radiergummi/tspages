@@ -108,10 +108,8 @@ func TestRenderDoc_Concurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 20)
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 20 {
+		wg.Go(func() {
 			result, err := RenderDoc(slug)
 			if err != nil {
 				errs <- err
@@ -120,7 +118,7 @@ func TestRenderDoc_Concurrent(t *testing.T) {
 			if len(result.Content) == 0 {
 				errs <- fmt.Errorf("empty HTML for %q", slug)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

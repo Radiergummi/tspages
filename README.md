@@ -53,7 +53,7 @@ tspages:
     {
       "src": ["autogroup:member"],
       "dst": ["tag:pages"],
-      "ip": ["443"],
+      "ip": ["80", "443"],
       "app": {
         "tspages.mazetti.me/cap/pages": [
           {

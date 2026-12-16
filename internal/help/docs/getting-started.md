@@ -23,7 +23,7 @@ tspages:
     {
       "src": ["autogroup:member"],
       "dst": ["tag:pages"],
-      "ip": ["443"],
+      "ip": ["80", "443"],
       "app": {
         "tspages.mazetti.me/cap/pages": [{ "access": "admin" }]
       }
@@ -32,6 +32,9 @@ tspages:
 }
 ```
 
+> Port 80 only redirects to HTTPS, so short names like `http://docs/` work in a browser. Leave it
+> out if you only use full `https://` URLs.
+>
 > Start with `admin` access to set things up. You can narrow permissions later -- see
 > [Authorization](authorization) for fine-grained examples.
 

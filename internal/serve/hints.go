@@ -74,13 +74,13 @@ func isSameOrigin(url string) bool {
 
 // sendEarlyHints sends a 103 Early Hints response with Link preload headers
 // for stylesheets and scripts found in an HTML file's <head>.
-func (h *Handler) sendEarlyHints(w http.ResponseWriter, deploymentID, filePath, fullPath string) {
+func (h *Handler) sendEarlyHints(w http.ResponseWriter, d *deployment, filePath, fullPath string) {
 	ext := strings.ToLower(filepath.Ext(filePath))
 	if ext != ".html" && ext != ".htm" {
 		return
 	}
 
-	hints := h.loadHints(deploymentID, filePath, fullPath)
+	hints := d.loadHints(filePath, fullPath)
 	if len(hints) == 0 {
 		return
 	}
@@ -91,26 +91,22 @@ func (h *Handler) sendEarlyHints(w http.ResponseWriter, deploymentID, filePath, 
 	w.WriteHeader(http.StatusEarlyHints)
 }
 
-func (h *Handler) loadHints(deploymentID, filePath, fullPath string) []string {
-	h.mu.RLock()
-	if h.cachedID == deploymentID && h.hintCache != nil {
-		if hints, ok := h.hintCache[filePath]; ok {
-			h.mu.RUnlock()
-			return hints
-		}
+func (d *deployment) loadHints(filePath, fullPath string) []string {
+	d.hintsMu.Lock()
+	hints, ok := d.hints[filePath]
+	d.hintsMu.Unlock()
+	if ok {
+		return hints
 	}
-	h.mu.RUnlock()
 
-	hints := extractHints(fullPath)
+	hints = extractHints(fullPath)
 
-	h.mu.Lock()
-	if h.cachedID == deploymentID {
-		if h.hintCache == nil {
-			h.hintCache = make(map[string][]string)
-		}
-		h.hintCache[filePath] = hints
+	d.hintsMu.Lock()
+	if d.hints == nil {
+		d.hints = make(map[string][]string)
 	}
-	h.mu.Unlock()
+	d.hints[filePath] = hints
+	d.hintsMu.Unlock()
 
 	return hints
 }

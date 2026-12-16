@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"html/template"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,14 +150,7 @@ var funcMap = template.FuncMap{
 			template.HTMLEscapeString(slug), template.HTMLEscapeString(title), template.HTMLEscapeString(title),
 		))
 	},
-	"containsStr": func(slice []string, s string) bool {
-		for _, v := range slice {
-			if v == s {
-				return true
-			}
-		}
-		return false
-	},
+	"containsStr": slices.Contains[[]string],
 	"first": func(n int, items []storage.DeploymentInfo) []storage.DeploymentInfo {
 		if n >= len(items) {
 			return items

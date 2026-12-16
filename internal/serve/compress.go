@@ -16,7 +16,7 @@ const compressMinBytes = 256
 // acceptsEncoding reports whether the request accepts the given encoding
 // (e.g. "gzip", "br"), respecting q=0 to explicitly refuse an encoding.
 func acceptsEncoding(r *http.Request, encoding string) bool {
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if strings.TrimSpace(name) != encoding {
 			continue
