@@ -39,7 +39,8 @@ const (
 type Definitions interface {
 	// Ensure creates or updates svc:<site>. Errors wrap ErrNameTaken or ErrMissingScope.
 	Ensure(ctx context.Context, site string) error
-	// Delete removes svc:<site>; a missing definition is not an error.
+	// Delete removes svc:<site>. A 404 is confirmed with a list call, since
+	// the API also answers 404 when the services scope is missing.
 	Delete(ctx context.Context, site string) error
 	// ListManaged returns the sites whose definition carries ManagedComment.
 	ListManaged(ctx context.Context) ([]string, error)
@@ -127,16 +128,21 @@ func (a *definitions) Ensure(ctx context.Context, site string) error {
 func (a *definitions) Delete(ctx context.Context, site string) error {
 	err := a.client.Services().Delete(ctx, serviceName(site))
 	if status(err) == http.StatusNotFound {
-		return nil
+		_, err = a.listServices(ctx)
 	}
 	return err
 }
 
-func (a *definitions) ListManaged(ctx context.Context) ([]string, error) {
+func (a *definitions) listServices(ctx context.Context) ([]tailscale.Service, error) {
 	svcs, err := a.client.Services().List(ctx)
 	if status(err) == http.StatusNotFound {
 		return nil, fmt.Errorf("listing services: %w \"services\": %w", ErrMissingScope, err)
 	}
+	return svcs, err
+}
+
+func (a *definitions) ListManaged(ctx context.Context) ([]string, error) {
+	svcs, err := a.listServices(ctx)
 	if err != nil {
 		return nil, err
 	}

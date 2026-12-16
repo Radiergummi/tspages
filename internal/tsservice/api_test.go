@@ -194,10 +194,7 @@ func TestEnsure_404MeansMissingScope(t *testing.T) {
 
 func TestDelete_NotFoundIsNil(t *testing.T) {
 	f := newFakeAPI(t, reply(http.StatusNotFound))
-	defs, devs := f.api(t, "tag:pages")
-	if err := defs.Delete(context.Background(), "docs"); err != nil {
-		t.Errorf("Definitions.Delete = %v, want nil", err)
-	}
+	_, devs := f.api(t, "tag:pages")
 	if err := devs.Delete(context.Background(), "n1"); err != nil {
 		t.Errorf("Devices.Delete = %v, want nil", err)
 	}
@@ -278,5 +275,72 @@ func TestFind_RequiresNameAndTags(t *testing.T) {
 	_, found, err = devs.Find(context.Background(), "docs.t.ts.net", []string{"tag:x"})
 	if err != nil || found {
 		t.Errorf("Find with other tags = found %v, err %v; want not found", found, err)
+	}
+}
+
+func TestDelete_NotFoundConfirmedByList(t *testing.T) {
+	list := func(code int) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/api/v2/tailnet/-/vip-services" && code == http.StatusOK {
+				writeJSON(w, map[string]any{"vipServices": []any{}})
+				return
+			}
+			reply(code)(w, r)
+		}
+	}
+	t.Run("list ok means gone", func(t *testing.T) {
+		f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				reply(http.StatusNotFound)(w, r)
+				return
+			}
+			list(http.StatusOK)(w, r)
+		})
+		defs, _ := f.api(t, "tag:pages")
+		if err := defs.Delete(context.Background(), "docs"); err != nil {
+			t.Errorf("err = %v, want nil", err)
+		}
+	})
+	t.Run("list 404 means missing scope", func(t *testing.T) {
+		f := newFakeAPI(t, reply(http.StatusNotFound))
+		defs, _ := f.api(t, "tag:pages")
+		if err := defs.Delete(context.Background(), "docs"); !errors.Is(err, ErrMissingScope) {
+			t.Errorf("err = %v, want ErrMissingScope", err)
+		}
+	})
+}
+
+func TestListManaged_404MeansMissingScope(t *testing.T) {
+	f := newFakeAPI(t, reply(http.StatusNotFound))
+	defs, _ := f.api(t, "tag:pages")
+	if _, err := defs.ListManaged(context.Background()); !errors.Is(err, ErrMissingScope) {
+		t.Errorf("err = %v, want ErrMissingScope", err)
+	}
+}
+
+func TestApproval_Errors(t *testing.T) {
+	tests := []struct {
+		name         string
+		code         int
+		wantScopeErr bool
+	}{
+		{"404 means missing scope", http.StatusNotFound, true},
+		{"500 is an error", http.StatusInternalServerError, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAPI(t, reply(tt.code))
+			defs, _ := f.api(t, "tag:pages")
+			got, err := defs.Approval(context.Background(), "docs", "n1")
+			if err == nil {
+				t.Fatal("err = nil, want error")
+			}
+			if errors.Is(err, ErrMissingScope) != tt.wantScopeErr {
+				t.Errorf("errors.Is(ErrMissingScope) = %v, want %v (err %v)", !tt.wantScopeErr, tt.wantScopeErr, err)
+			}
+			if got != Unknown {
+				t.Errorf("Approval = %q, want %q", got, Unknown)
+			}
+		})
 	}
 }
