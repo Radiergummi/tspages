@@ -24,9 +24,11 @@ type mockEnsurer struct {
 	err     error
 }
 
-type mockHosting struct{ status string }
+type mockHosting struct{ status, err string }
 
 func (m mockHosting) ServiceStatus(string) string { return m.status }
+
+func (m mockHosting) ServiceError(string) string { return m.err }
 
 func (m *mockEnsurer) EnsureServer(site string) error {
 	m.ensured = append(m.ensured, site)
@@ -1055,6 +1057,21 @@ func TestSiteHandler_IncludesHosting(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), "Service pending approval") {
 		t.Errorf("page lacks the pending pill")
+	}
+
+	h.hosting = mockHosting{status: "error", err: "limit of 10 services reached"}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "Service definition failed: limit of 10 services reached") {
+		t.Errorf("page lacks the error pill with text")
+	}
+	jreq := reqWithAuth("GET", "/sites/demo", adminCaps, adminID)
+	jreq.Header.Set("Accept", "application/json")
+	jreq.SetPathValue("site", "demo")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, jreq)
+	if !strings.Contains(rec.Body.String(), `"hosting_error":"limit of 10 services reached"`) {
+		t.Errorf("json lacks hosting_error: %s", rec.Body.String())
 	}
 
 	h.hosting = mockHosting{status: "node"}

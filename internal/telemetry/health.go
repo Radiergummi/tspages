@@ -15,6 +15,7 @@ import (
 type SiteHealthChecker interface {
 	IsRunning(site string) bool
 	ServiceStatus(site string) string
+	ServiceError(site string) string
 }
 
 // Config holds dependencies for telemetry route handlers.
@@ -146,6 +147,9 @@ func (h *SiteHealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if hosting := h.checker.ServiceStatus(siteName); hosting != "" {
 		body["hosting"] = hosting
+		if e := h.checker.ServiceError(siteName); e != "" {
+			body["hosting_error"] = e
+		}
 	}
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Warn("encoding health response failed", "component", "telemetry", "site", siteName, "err", err)

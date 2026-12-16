@@ -1153,6 +1153,9 @@ components:
           format: uri
         hosting:
           $ref: "#/components/schemas/Hosting"
+        hosting_error:
+          type: string
+          description: Why the service definition failed; present when `hosting` is `error`.
       required: [deployment_id, site, url]
 
     Hosting:
@@ -1223,6 +1226,9 @@ components:
           type: boolean
         hosting:
           $ref: "#/components/schemas/Hosting"
+        hosting_error:
+          type: string
+          description: Why the service definition failed; present when `hosting` is `error`.
       required: [name, requests]
 
     UserInfo:
@@ -1784,6 +1790,9 @@ components:
           type: string
         hosting:
           $ref: "#/components/schemas/Hosting"
+        hosting_error:
+          type: string
+          description: Why the service definition failed; present when `hosting` is `error`.
       required: [status, site, server]
 
   securitySchemes:

@@ -121,7 +121,7 @@
                     {{else if eq .Site.Hosting "name-taken"}}
                         <span class="pill pill-error">Name held by an old device</span>
                     {{else if eq .Site.Hosting "error"}}
-                        <span class="pill pill-error">Service definition failed</span>
+                        <span class="pill pill-error">Service definition failed{{with .Site.HostingError}}: {{.}}{{end}}</span>
                     {{else if eq .Site.Hosting "unknown"}}
                         <span class="pill pill-warning">Service status unknown</span>
                     {{end}}

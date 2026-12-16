@@ -203,6 +203,7 @@ func (h *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.hosting != nil {
 		ss.Hosting = h.hosting.ServiceStatus(siteName)
+		ss.HostingError = h.hosting.ServiceError(siteName)
 	}
 	// Read the merged config for the active deployment.
 	siteOverrides, _ := h.store.ReadSiteConfig(siteName)

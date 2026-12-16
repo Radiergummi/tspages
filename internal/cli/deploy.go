@@ -124,13 +124,14 @@ func Deploy(args []string) error {
 		Site         string `json:"site"`
 		URL          string `json:"url"`
 		Hosting      string `json:"hosting"`
+		HostingError string `json:"hosting_error"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return fmt.Errorf("parsing response: %w", err)
 	}
 
 	fmt.Fprintf(os.Stderr, "Deployed %s (%s)\n", result.Site, result.DeploymentID)
-	if hint := hostingHint(site, result.Hosting); hint != "" {
+	if hint := hostingHint(site, result.Hosting, result.HostingError); hint != "" {
 		fmt.Fprintf(os.Stderr, "Warning: svc:%s is not serving traffic yet; %s\n", site, hint)
 	}
 	if result.URL != "" {
@@ -141,13 +142,16 @@ func Deploy(args []string) error {
 
 // hostingHint returns what to do when a site's Tailscale Service isn't
 // serving, or "" when nothing is wrong.
-func hostingHint(site, hosting string) string {
+func hostingHint(site, hosting, hostingError string) string {
 	switch hosting {
 	case "pending":
 		return "approve it in the admin console"
 	case "name-taken":
 		return "delete the device " + site + " in the admin console"
 	case "error":
+		if hostingError != "" {
+			return "creating the service failed: " + hostingError
+		}
 		return "see the site's status in the admin UI"
 	}
 	return ""

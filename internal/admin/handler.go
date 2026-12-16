@@ -24,6 +24,7 @@ type SiteStatus struct {
 	OGImage              string `json:"og_image,omitempty"`
 	Favicon              string `json:"favicon,omitempty"`
 	Hosting              string `json:"hosting,omitempty"`
+	HostingError         string `json:"hosting_error,omitempty"`
 }
 
 // SitesResponse is the JSON response for GET /sites.
@@ -48,6 +49,7 @@ type SiteEnsurer interface {
 // HostingStatus reports how a site is hosted in services mode.
 type HostingStatus interface {
 	ServiceStatus(site string) string
+	ServiceError(site string) string
 }
 
 // DeliveryLister provides webhook delivery data for the site detail page.

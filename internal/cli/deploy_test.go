@@ -242,7 +242,7 @@ func TestCLIDeploy_WarnsWhenNotServing(t *testing.T) {
 	}{
 		{"pending", "approve it in the admin console"},
 		{"name-taken", "delete the device mysite in the admin console"},
-		{"error", "see the site's status in the admin UI"},
+		{"error", "service limit reached"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.hosting, func(t *testing.T) {
@@ -252,6 +252,7 @@ func TestCLIDeploy_WarnsWhenNotServing(t *testing.T) {
 					"deployment_id": "test-123",
 					"site":          "mysite",
 					"hosting":       tt.hosting,
+					"hosting_error": "service limit reached",
 				})
 			}))
 			defer srv.Close()

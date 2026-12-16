@@ -443,6 +443,29 @@ func TestTSNetHost_SerialisesListenAndClose(t *testing.T) {
 	wg.Wait()
 }
 
+func (m *Manager) waitRefresh(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.approvalMu.Lock()
+		n := len(m.refreshing)
+		m.approvalMu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("approval refresh did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (d *fakeDefs) approvalCalls() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.approvals
+}
+
 func TestServiceStatus(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -466,6 +489,8 @@ func TestServiceStatus(t *testing.T) {
 			if err := f.m.EnsureServer("docs"); err != nil {
 				t.Fatalf("EnsureServer: %v", err)
 			}
+			f.m.ServiceStatus("docs")
+			f.m.waitRefresh(t)
 			if got := f.m.ServiceStatus("docs"); got != tt.want {
 				t.Errorf("ServiceStatus = %q, want %q", got, tt.want)
 			}
@@ -485,12 +510,56 @@ func TestServiceStatus_NotRunningOrOff(t *testing.T) {
 	if got := off.m.ServiceStatus("docs"); got != "" {
 		t.Errorf("services off: ServiceStatus = %q, want empty", got)
 	}
-	if n := off.defs.approvals; n != 0 {
+	if n := off.defs.approvalCalls(); n != 0 {
 		t.Errorf("services off made %d approval calls, want 0", n)
 	}
 }
 
-func TestServiceStatus_CachesApproval(t *testing.T) {
+type blockingDefs struct {
+	*fakeDefs
+	release chan struct{}
+}
+
+func (d *blockingDefs) Approval(ctx context.Context, site, id string) (tsservice.Approval, error) {
+	<-d.release
+	return d.fakeDefs.Approval(ctx, site, id)
+}
+
+func TestServiceStatus_NeverBlocksAndRefreshesOnce(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	bd := &blockingDefs{fakeDefs: f.defs, release: make(chan struct{})}
+	f.m.definitions = bd
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	got := make([]string, 20)
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i] = f.m.ServiceStatus("docs")
+		}()
+	}
+	wg.Wait() // would hang if a call waited on the blocked API
+	for _, g := range got {
+		if g != "unknown" {
+			t.Fatalf("cold cache: ServiceStatus = %q, want unknown", g)
+		}
+	}
+
+	close(bd.release)
+	f.m.waitRefresh(t)
+	if n := f.defs.approvalCalls(); n != 1 {
+		t.Errorf("approval calls = %d, want exactly 1", n)
+	}
+	if got := f.m.ServiceStatus("docs"); got != "approved" {
+		t.Errorf("after refresh: ServiceStatus = %q, want approved", got)
+	}
+}
+
+func TestServiceStatus_ServesStaleWhileRefreshing(t *testing.T) {
 	f := newServicesFixture(t, true, false)
 	now := time.Now()
 	f.m.now = func() time.Time { return now }
@@ -498,24 +567,59 @@ func TestServiceStatus_CachesApproval(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
+	f.m.ServiceStatus("docs")
+	f.m.waitRefresh(t)
 
 	for range 3 {
 		if got := f.m.ServiceStatus("docs"); got != "pending" {
 			t.Fatalf("ServiceStatus = %q, want pending", got)
 		}
 	}
-	if f.defs.approvals != 1 {
-		t.Fatalf("approval calls = %d, want 1 within the cache window", f.defs.approvals)
+	if n := f.defs.approvalCalls(); n != 1 {
+		t.Fatalf("approval calls = %d, want 1 within the cache window", n)
 	}
 
 	f.defs.mu.Lock()
 	f.defs.approval = tsservice.Approved
 	f.defs.mu.Unlock()
 	now = now.Add(31 * time.Second)
-	if got := f.m.ServiceStatus("docs"); got != "approved" {
-		t.Errorf("ServiceStatus after expiry = %q, want approved", got)
+	if got := f.m.ServiceStatus("docs"); got != "pending" {
+		t.Errorf("expired entry: ServiceStatus = %q, want the stale pending", got)
 	}
-	if f.defs.approvals != 2 {
-		t.Errorf("approval calls = %d, want 2", f.defs.approvals)
+	f.m.waitRefresh(t)
+	if got := f.m.ServiceStatus("docs"); got != "approved" {
+		t.Errorf("after refresh: ServiceStatus = %q, want approved", got)
+	}
+}
+
+func TestServiceStatus_StopDropsCache(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	f.m.ServiceStatus("docs")
+	f.m.waitRefresh(t)
+	if err := f.m.StopServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	f.m.approvalMu.Lock()
+	_, ok := f.m.approvals["docs"]
+	f.m.approvalMu.Unlock()
+	if ok {
+		t.Error("approval cache entry survived StopServer")
+	}
+}
+
+func TestServiceError(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.defs.ensureErr = errors.New("service limit reached")
+	if got := f.m.ServiceError("docs"); got != "" {
+		t.Errorf("stopped site: ServiceError = %q, want empty", got)
+	}
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.m.ServiceError("docs"); !strings.Contains(got, "service limit reached") {
+		t.Errorf("ServiceError = %q, want the Ensure error", got)
 	}
 }

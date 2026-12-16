@@ -142,15 +142,18 @@ func TestHealthHandler_NoAnalytics(t *testing.T) {
 type mockChecker struct {
 	running map[string]bool
 	hosting string
+	hostErr string
 }
 
 func (m *mockChecker) IsRunning(site string) bool { return m.running[site] }
 
 func (m *mockChecker) ServiceStatus(string) string { return m.hosting }
 
+func (m *mockChecker) ServiceError(string) string { return m.hostErr }
+
 func TestSiteHealth_IncludesHosting(t *testing.T) {
 	store := setupStore(t)
-	checker := &mockChecker{running: map[string]bool{"docs": true}, hosting: "pending"}
+	checker := &mockChecker{running: map[string]bool{"docs": true}, hosting: "error", hostErr: "service limit"}
 	h := &SiteHealthHandler{store: store, checker: checker}
 
 	req := reqWithAuth("GET", "/sites/docs/healthz", adminCaps, adminID)
@@ -160,8 +163,8 @@ func TestSiteHealth_IncludesHosting(t *testing.T) {
 
 	var resp map[string]any
 	json.NewDecoder(rec.Body).Decode(&resp)
-	if resp["hosting"] != "pending" {
-		t.Errorf("hosting = %v, want pending", resp["hosting"])
+	if resp["hosting"] != "error" || resp["hosting_error"] != "service limit" {
+		t.Errorf("hosting = %v, hosting_error = %v", resp["hosting"], resp["hosting_error"])
 	}
 }
 

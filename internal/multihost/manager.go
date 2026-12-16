@@ -115,6 +115,7 @@ type Manager struct {
 
 	approvalMu sync.Mutex
 	approvals  map[string]approvalEntry
+	refreshing map[string]bool
 }
 
 func New(cfg ManagerConfig) *Manager {
@@ -138,7 +139,8 @@ func New(cfg ManagerConfig) *Manager {
 		apiTimeout:  cfg.APITimeout,
 
 		now:       time.Now,
-		approvals: make(map[string]approvalEntry),
+		approvals:  make(map[string]approvalEntry),
+		refreshing: make(map[string]bool),
 	}
 	if m.apiTimeout == 0 {
 		m.apiTimeout = 15 * time.Second
@@ -314,6 +316,10 @@ func (m *Manager) StopServer(site string) error {
 	delete(m.servers, site)
 	telemetry.SetActiveSites(len(m.servers))
 	m.mu.Unlock()
+
+	m.approvalMu.Lock()
+	delete(m.approvals, site)
+	m.approvalMu.Unlock()
 
 	slog.Info("stopping site", "component", "multihost", "site", site)
 	err := ss.Close()

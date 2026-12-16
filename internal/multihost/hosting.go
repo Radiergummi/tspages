@@ -18,7 +18,9 @@ type approvalEntry struct {
 
 // ServiceStatus reports how the site is hosted: "node", "approved",
 // "pending", "name-taken", "error" or "unknown". It is empty when services
-// mode is off. A site that isn't running reports "unknown".
+// mode is off. A site that isn't running reports "unknown". It never calls
+// the API inline: approval is read from a cache that a background refresh
+// keeps fresh, and is "unknown" until the first refresh completes.
 func (m *Manager) ServiceStatus(site string) string {
 	if !m.services {
 		return ""
@@ -41,17 +43,42 @@ func (m *Manager) ServiceStatus(site string) string {
 	}
 
 	m.approvalMu.Lock()
+	defer m.approvalMu.Unlock()
 	cached, ok := m.approvals[site]
-	m.approvalMu.Unlock()
-	if ok && m.now().Sub(cached.at) < approvalCacheTTL {
+	if (!ok || m.now().Sub(cached.at) >= approvalCacheTTL) && !m.refreshing[site] {
+		m.refreshing[site] = true
+		go m.refreshApproval(site)
+	}
+	if ok {
 		return cached.status
 	}
+	return "unknown"
+}
 
+// ServiceError returns the last error from creating the site's service
+// definition, or "" when there is none.
+func (m *Manager) ServiceError(site string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ss, ok := m.servers[site]; ok && ss.isService && ss.defErr != nil {
+		return ss.defErr.Error()
+	}
+	return ""
+}
+
+func (m *Manager) refreshApproval(site string) {
 	status := m.lookupApproval(site)
+
+	m.mu.Lock()
+	_, running := m.servers[site]
+	m.mu.Unlock()
+
 	m.approvalMu.Lock()
-	m.approvals[site] = approvalEntry{status: status, at: m.now()}
-	m.approvalMu.Unlock()
-	return status
+	defer m.approvalMu.Unlock()
+	delete(m.refreshing, site)
+	if running {
+		m.approvals[site] = approvalEntry{status: status, at: m.now()}
+	}
 }
 
 func (m *Manager) lookupApproval(site string) string {
