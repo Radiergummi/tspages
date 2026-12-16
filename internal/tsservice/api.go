@@ -17,8 +17,12 @@ import (
 	tailscale "tailscale.com/client/tailscale/v2"
 )
 
-// ManagedComment marks service definitions created by tspages.
-const ManagedComment = "managed-by: tspages"
+// ManagedComment marks the service definitions that the tspages instance
+// whose control plane is named instance created. Only those are updated or
+// deleted by it.
+func ManagedComment(instance string) string {
+	return "managed-by: tspages (" + strings.ToLower(instance) + ")"
+}
 
 // tokenTimeout bounds OAuth token requests, which oauth2 otherwise sends
 // without a timeout.
@@ -34,6 +38,9 @@ var (
 	ErrNameTaken = errors.New("name held by a device")
 	// ErrMissingScope is returned when the OAuth client lacks a needed scope.
 	ErrMissingScope = errors.New("OAuth client lacks scope")
+	// ErrForeign is returned when svc:<site> exists but this instance
+	// didn't create it.
+	ErrForeign = errors.New("service not created by this tspages instance")
 )
 
 // Hosting is how a site is served in services mode. Status is "node",
@@ -55,12 +62,15 @@ const (
 
 // Definitions manages service definitions (the "services" scope).
 type Definitions interface {
-	// Ensure creates or updates svc:<site>. Errors wrap ErrNameTaken or ErrMissingScope.
+	// Ensure creates svc:<site>, or updates it if this instance created it.
+	// Errors wrap ErrNameTaken, ErrMissingScope or ErrForeign.
 	Ensure(ctx context.Context, site string) error
-	// Delete removes svc:<site>. A 404 is confirmed with a list call, since
-	// the API also answers 404 when the services scope is missing.
+	// Delete removes svc:<site> if this instance created it, and otherwise
+	// fails with ErrForeign. A 404 is confirmed with a list call, since the
+	// API also answers 404 when the services scope is missing.
 	Delete(ctx context.Context, site string) error
-	// ListManaged returns the sites whose definition carries ManagedComment.
+	// ListManaged returns the sites whose definition carries this
+	// instance's ManagedComment.
 	ListManaged(ctx context.Context) ([]string, error)
 	// Approval reports whether hostNodeID is approved to host svc:<site>.
 	Approval(ctx context.Context, site, hostNodeID string) (Approval, error)
@@ -77,6 +87,7 @@ type definitions struct {
 	client  *tailscale.Client
 	baseURL string
 	tags    []string
+	comment string       // ManagedComment of this instance
 	http    *http.Client // services-scoped, for endpoints the client lacks
 }
 
@@ -85,7 +96,9 @@ type devices struct {
 }
 
 // NewAPI returns nil, nil when authKey isn't an OAuth client secret.
-func NewAPI(authKey string, tags []string) (Definitions, Devices) {
+// instance is the control plane's hostname, which identifies this tspages
+// instance's service definitions.
+func NewAPI(authKey string, tags []string, instance string) (Definitions, Devices) {
 	if !strings.HasPrefix(authKey, OAuthClientSecretPrefix) {
 		return nil, nil
 	}
@@ -103,7 +116,7 @@ func NewAPI(authKey string, tags []string) (Definitions, Devices) {
 	client := func(scope string) *tailscale.Client {
 		return &tailscale.Client{BaseURL: base, Auth: newOAuth(baseURL, secret, scope)}
 	}
-	defs := &definitions{client: client("services"), baseURL: baseURL, tags: tags}
+	defs := &definitions{client: client("services"), baseURL: baseURL, tags: tags, comment: ManagedComment(instance)}
 	defs.http = defs.client.Auth.HTTPClient(&http.Client{}, baseURL)
 	return defs, &devices{client: client("devices:core")}
 }
@@ -145,12 +158,32 @@ func status(err error) int {
 	return 0
 }
 
+// lookup reports whether svc:<site> exists, and fails with ErrForeign when
+// it exists without this instance's comment. A 404 counts as missing; the
+// caller's next call tells a missing service from a missing scope.
+func (a *definitions) lookup(ctx context.Context, site string) (bool, error) {
+	svc, err := a.client.Services().Get(ctx, ServiceName(site))
+	switch {
+	case status(err) == http.StatusNotFound:
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading %s: %w", ServiceName(site), err)
+	case svc.Comment != a.comment:
+		return true, fmt.Errorf("%s: %w (its comment is %q, not %q); delete it in the admin console or rename the site",
+			ServiceName(site), ErrForeign, svc.Comment, a.comment)
+	}
+	return true, nil
+}
+
 func (a *definitions) Ensure(ctx context.Context, site string) error {
+	if _, err := a.lookup(ctx, site); err != nil {
+		return err
+	}
 	err := a.client.Services().CreateOrUpdate(ctx, tailscale.Service{
 		Name:    ServiceName(site),
 		Ports:   []string{"tcp:443", "tcp:80"},
 		Tags:    a.tags,
-		Comment: ManagedComment,
+		Comment: a.comment,
 	})
 	switch status(err) {
 	case http.StatusConflict:
@@ -162,8 +195,14 @@ func (a *definitions) Ensure(ctx context.Context, site string) error {
 }
 
 func (a *definitions) Delete(ctx context.Context, site string) error {
-	err := a.client.Services().Delete(ctx, ServiceName(site))
-	if status(err) == http.StatusNotFound {
+	exists, err := a.lookup(ctx, site)
+	if err != nil {
+		return err
+	}
+	if exists {
+		err = a.client.Services().Delete(ctx, ServiceName(site))
+	}
+	if !exists || status(err) == http.StatusNotFound {
 		_, err = a.listServices(ctx)
 	}
 	return err
@@ -184,7 +223,7 @@ func (a *definitions) ListManaged(ctx context.Context) ([]string, error) {
 	}
 	var sites []string
 	for _, svc := range svcs {
-		if svc.Comment == ManagedComment {
+		if svc.Comment == a.comment {
 			sites = append(sites, strings.TrimPrefix(svc.Name, ServiceName("")))
 		}
 	}

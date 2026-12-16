@@ -200,6 +200,14 @@ reports the missing scope as the site's hosting error. With an auth key instead 
 secret, tspages can't call the API at all: define `svc:<site>` by hand (ports `tcp:443` and
 `tcp:80`, your tags) and delete old site devices by hand.
 
+tspages marks the services it creates with the comment `managed-by: tspages (<hostname>)`, where
+`<hostname>` is the control plane's `tailscale.hostname`. It only changes or deletes services with
+its own comment. If `svc:<site>` already exists without it (defined by hand, by another tspages
+instance, or before the control plane was renamed), the site shows an error naming the service
+and gets no traffic. Delete the service in the admin console, or rename the site. When you switch
+from an auth key to an OAuth secret, delete the services you defined by hand, or set their
+comment to `managed-by: tspages (<hostname>)`.
+
 ### Policy
 
 A service needs a network grant to the service, plus the app grant on the host's tag. The
@@ -247,7 +255,7 @@ the site starts serving on its next deploy or restart.
 ### Turning services mode off
 
 With API access, tspages deletes the `svc:<site>` definitions it created for its own sites (comment
-`managed-by: tspages`) on the next start, and the sites come back as devices. Without API
+`managed-by: tspages (<hostname>)`) on the next start, and the sites come back as devices. Without API
 access, delete `svc:<site>` in the admin console and remove `<state_dir>/services/<site>`. Until
 then the site stays stopped (its health shows it stopped), and tspages logs which definition to
 delete.

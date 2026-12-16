@@ -142,7 +142,12 @@ func (m *Manager) deleteDefinition(site string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
 	defer cancel()
-	if err := m.definitions.Delete(ctx, site); err != nil {
+	err := m.definitions.Delete(ctx, site)
+	if errors.Is(err, tsservice.ErrForeign) {
+		slog.Info("leaving service this instance didn't create", "component", "multihost", "site", site, "err", err)
+		err = nil
+	}
+	if err != nil {
 		slog.Warn("deleting service definition failed; delete it in the admin console",
 			"component", "multihost", "site", site, "service", tsservice.ServiceName(site), "err", err)
 		return

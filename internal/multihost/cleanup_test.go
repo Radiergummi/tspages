@@ -654,6 +654,43 @@ func TestModeOff_APIError_KeepsMarkers(t *testing.T) {
 	}
 }
 
+func TestModeOff_ForeignService_ReleasesMarker(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+	f.useNodeFake()
+	f.defs.deleteErr = fmt.Errorf("svc:docs: %w", tsservice.ErrForeign)
+	markFile(t, f, "docs")
+
+	if err := f.m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	if exists(f.m.markerPath("docs")) {
+		t.Error("marker kept for a service this instance didn't create")
+	}
+	if !f.m.IsRunning("docs") {
+		t.Error("site not started")
+	}
+}
+
+func TestStop_ForeignService_ReleasesMarker(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.defs.ensureErr = fmt.Errorf("svc:docs: %w", tsservice.ErrForeign)
+	f.defs.deleteErr = f.defs.ensureErr
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if h := f.m.Hosting("docs"); h.Status != "error" || !strings.Contains(h.Error, "not created by this tspages instance") {
+		t.Errorf("Hosting = %+v, want an error naming the foreign service", h)
+	}
+
+	if err := f.m.StopServer("docs"); err != nil {
+		t.Fatalf("StopServer: %v", err)
+	}
+	if exists(f.m.markerPath("docs")) {
+		t.Error("marker kept for a service this instance didn't create")
+	}
+}
+
 func TestModeOff_NoMarkers(t *testing.T) {
 	f := newServicesFixture(t, false, false)
 	f.useNodeFake()

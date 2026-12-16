@@ -66,7 +66,7 @@ func (f *fakeAPI) secret(base string) string {
 
 func (f *fakeAPI) api(t *testing.T, tags ...string) (Definitions, Devices) {
 	t.Helper()
-	defs, devs := NewAPI(f.secret("tskey-client-abc"), tags)
+	defs, devs := NewAPI(f.secret("tskey-client-abc"), tags, "Pages")
 	if defs == nil || devs == nil {
 		t.Fatal("NewAPI returned nil for an OAuth secret")
 	}
@@ -87,7 +87,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func TestNewAPI_PlainKey(t *testing.T) {
-	defs, devs := NewAPI("tskey-auth-x", []string{"tag:pages"})
+	defs, devs := NewAPI("tskey-auth-x", []string{"tag:pages"}, "pages")
 	if defs != nil || devs != nil {
 		t.Errorf("NewAPI(plain key) = %v, %v; want nil, nil", defs, devs)
 	}
@@ -96,7 +96,7 @@ func TestNewAPI_PlainKey(t *testing.T) {
 func TestNewAPI_StripsTsnetQuery(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]any{}) })
 	defs, _ := f.api(t, "tag:pages")
-	if err := defs.Delete(context.Background(), "docs"); err != nil {
+	if _, err := defs.ListManaged(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.tokenSecrets) != 1 || f.tokenSecrets[0] != "tskey-client-abc" {
@@ -112,6 +112,10 @@ func TestNewAPI_SeparateScopes(t *testing.T) {
 		}
 		if strings.HasSuffix(r.URL.Path, "/devices") && !strings.Contains(r.URL.Path, "vip-services") {
 			writeJSON(w, map[string]any{"devices": []any{}})
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/tailnet/-/vip-services/svc:docs" {
+			writeJSON(w, map[string]any{"name": "svc:docs", "comment": ManagedComment("pages")})
 			return
 		}
 		writeJSON(w, map[string]any{"vipServices": []any{}, "hosts": []any{}})
@@ -165,7 +169,7 @@ func TestEnsure_TokenFetchTimesOut(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	defs, _ := NewAPI("tskey-client-abc?baseURL="+url.QueryEscape(srv.URL), []string{"tag:pages"})
+	defs, _ := NewAPI("tskey-client-abc?baseURL="+url.QueryEscape(srv.URL), []string{"tag:pages"}, "pages")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -183,8 +187,12 @@ func TestEnsure_TokenFetchTimesOut(t *testing.T) {
 func TestEnsure_PutsDefinition(t *testing.T) {
 	var body map[string]any
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Path != "/api/v2/tailnet/-/vip-services/svc:docs" {
+		if r.URL.Path != "/api/v2/tailnet/-/vip-services/svc:docs" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Method == http.MethodGet {
+			reply(http.StatusNotFound)(w, r)
+			return
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		writeJSON(w, map[string]any{})
@@ -199,13 +207,85 @@ func TestEnsure_PutsDefinition(t *testing.T) {
 	if got := body["tags"]; !reflect.DeepEqual(got, []any{"tag:pages"}) {
 		t.Errorf("tags = %v", got)
 	}
-	if got := body["comment"]; got != ManagedComment {
-		t.Errorf("comment = %v, want %q", got, ManagedComment)
+	if got := body["comment"]; got != "managed-by: tspages (pages)" {
+		t.Errorf("comment = %v, want %q", got, "managed-by: tspages (pages)")
+	}
+}
+
+// existing answers GET svc:docs with a service carrying comment, and records
+// whether anything was written.
+func existing(comment string, wrote *bool) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, map[string]any{"name": "svc:docs", "comment": comment})
+		default:
+			*wrote = true
+			writeJSON(w, map[string]any{})
+		}
+	}
+}
+
+func TestEnsure_UpdatesOwnService(t *testing.T) {
+	var wrote bool
+	f := newFakeAPI(t, existing(ManagedComment("pages"), &wrote))
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Ensure(context.Background(), "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if !wrote {
+		t.Error("own service not updated")
+	}
+}
+
+func TestEnsure_RefusesForeignService(t *testing.T) {
+	for _, comment := range []string{"", "managed-by: tspages", ManagedComment("staging")} {
+		t.Run(comment, func(t *testing.T) {
+			var wrote bool
+			f := newFakeAPI(t, existing(comment, &wrote))
+			defs, _ := f.api(t, "tag:pages")
+			if err := defs.Ensure(context.Background(), "docs"); !errors.Is(err, ErrForeign) {
+				t.Errorf("err = %v, want ErrForeign", err)
+			}
+			if wrote {
+				t.Error("foreign service was overwritten")
+			}
+		})
+	}
+}
+
+func TestDelete_RefusesForeignService(t *testing.T) {
+	var wrote bool
+	f := newFakeAPI(t, existing("hand-made", &wrote))
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Delete(context.Background(), "docs"); !errors.Is(err, ErrForeign) {
+		t.Errorf("err = %v, want ErrForeign", err)
+	}
+	if wrote {
+		t.Error("foreign service was deleted")
+	}
+}
+
+func TestDelete_DeletesOwnService(t *testing.T) {
+	var wrote bool
+	f := newFakeAPI(t, existing(ManagedComment("pages"), &wrote))
+	defs, _ := f.api(t, "tag:pages")
+	if err := defs.Delete(context.Background(), "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if !wrote {
+		t.Error("own service not deleted")
 	}
 }
 
 func TestEnsure_Conflict(t *testing.T) {
-	f := newFakeAPI(t, reply(http.StatusConflict))
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			reply(http.StatusNotFound)(w, r)
+			return
+		}
+		reply(http.StatusConflict)(w, r)
+	})
 	defs, _ := f.api(t, "tag:pages")
 	if err := defs.Ensure(context.Background(), "docs"); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("err = %v, want ErrNameTaken", err)
@@ -270,8 +350,9 @@ func TestDevices_403MeansMissingScope(t *testing.T) {
 func TestListManaged_FiltersByComment(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"vipServices": []map[string]any{
-			{"name": "svc:docs", "comment": ManagedComment},
+			{"name": "svc:docs", "comment": ManagedComment("pages")},
 			{"name": "svc:other", "comment": ""},
+			{"name": "svc:prod", "comment": ManagedComment("prod")},
 		}})
 	})
 	defs, _ := f.api(t, "tag:pages")
@@ -326,7 +407,7 @@ func TestDelete_NotFoundConfirmedByList(t *testing.T) {
 	}
 	t.Run("list ok means gone", func(t *testing.T) {
 		f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodDelete {
+			if r.URL.Path == "/api/v2/tailnet/-/vip-services/svc:docs" {
 				reply(http.StatusNotFound)(w, r)
 				return
 			}

@@ -248,7 +248,7 @@ func run() error {
 	}
 
 	whoIsClient := tsadapter.New(lc)
-	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags)
+	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags, cfg.Tailscale.Hostname)
 	mgr := multihost.New(multihost.ManagerConfig{
 		Store:           store,
 		StateDir:        cfg.Tailscale.StateDir,
