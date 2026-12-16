@@ -147,7 +147,9 @@ Two things to know:
   nodes -- servers that get reaped after going offline -- so `?ephemeral=false` is merged into the
   secret's query parameters unless it sets `ephemeral` itself. Pre-authorization depends on your
   tailnet's device-approval policy and stays your choice: add `?preauthorized=true` (Tailscale's
-  documented syntax) if your tailnet requires approval.
+  documented syntax) if your tailnet requires approval. Without it on such a tailnet, tspages
+  starts but never begins listening: the control plane's device waits in the admin console for
+  approval, and so does every site's device after it.
 
 ## Services mode
 
@@ -194,6 +196,10 @@ devices for you. The client needs these scopes:
 | `auth_keys`    | tsnet registering the control plane (see above)                |
 | `services`     | Creating and deleting service definitions, reading approval    |
 | `devices:core` | Deleting the old devices of sites that become services         |
+
+If your tailnet requires device approval, add `?preauthorized=true` to the secret (see
+[OAuth client authentication](#oauth-client-authentication)), or approve the control plane's
+device by hand; tspages defines no service before that device is approved.
 
 Without the `services` scope the Tailscale API answers 404 for every service call, and tspages
 reports the missing scope as the site's hosting error. With an auth key instead of an OAuth
