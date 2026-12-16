@@ -60,7 +60,7 @@
   }
 
   .pill-warning {
-    @apply bg-amber-600/10 text-amber-700 dark:bg-amber-400/10 dark:text-amber-400;
+    @apply bg-orange-600/10 text-orange-700 dark:bg-orange-400/10 dark:text-orange-400;
   }
 
   .pill-error {
