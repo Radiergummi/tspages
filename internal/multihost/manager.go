@@ -17,6 +17,7 @@ import (
 	"tspages/internal/storage"
 	"tspages/internal/telemetry"
 	"tspages/internal/tsadapter"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 
 	"tailscale.com/tsnet"
@@ -29,6 +30,8 @@ type siteServer struct {
 	handler     *serve.Handler
 	closer      func() error // if set, used instead of default close logic
 	isPublic    bool
+	isService   bool  // served via ListenService on the control plane; ts is nil
+	defErr      error // last error from Definitions.Ensure
 }
 
 func (ss *siteServer) Close() error {
@@ -44,6 +47,9 @@ func (ss *siteServer) Close() error {
 		if err := ss.redirectSrv.Shutdown(ctx); err != nil {
 			slog.Warn("graceful shutdown of redirect server failed", "component", "multihost", "err", err)
 		}
+	}
+	if ss.ts == nil {
+		return nil
 	}
 	return ss.ts.Close()
 }
@@ -66,6 +72,13 @@ type ManagerConfig struct {
 	Defaults   storage.SiteConfig
 	MaxSites   int
 	BuildStack BuildStack
+
+	Services    bool
+	Host        ServiceHost
+	HostWhoIs   auth.WhoIsClient
+	Definitions tsservice.Definitions // nil without API access
+	Devices     tsservice.Devices     // nil without API access
+	APITimeout  time.Duration         // 0 means 15s
 }
 
 // Manager tracks per-site tsnet servers.
@@ -79,6 +92,14 @@ type Manager struct {
 	maxSites   int
 	buildStack BuildStack
 	startSite  siteStarter
+	startNode  siteStarter
+
+	services    bool
+	host        ServiceHost
+	hostWhoIs   auth.WhoIsClient
+	definitions tsservice.Definitions
+	devices     tsservice.Devices
+	apiTimeout  time.Duration
 
 	mu       sync.Mutex
 	servers  map[string]*siteServer
@@ -97,8 +118,19 @@ func New(cfg ManagerConfig) *Manager {
 		buildStack: cfg.BuildStack,
 		servers:    make(map[string]*siteServer),
 		starting:   make(map[string]chan struct{}),
+
+		services:    cfg.Services,
+		host:        cfg.Host,
+		hostWhoIs:   cfg.HostWhoIs,
+		definitions: cfg.Definitions,
+		devices:     cfg.Devices,
+		apiTimeout:  cfg.APITimeout,
+	}
+	if m.apiTimeout == 0 {
+		m.apiTimeout = 15 * time.Second
 	}
 	m.startSite = m.defaultStartSite
+	m.startNode = m.startNodeSite
 	return m
 }
 
@@ -168,7 +200,18 @@ func (m *Manager) EnsureServer(site string) error {
 	return nil
 }
 
+// defaultStartSite serves private sites as services in services mode, and
+// everything else as a tsnet node of its own.
 func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
+	merged, _ := m.store.ResolveConfig(site, m.defaults)
+	public := merged.Public != nil && *merged.Public
+	if m.services && !public {
+		return m.startServiceSite(site)
+	}
+	return m.startNode(site)
+}
+
+func (m *Manager) startNodeSite(site string) (*siteServer, error) {
 	merged, _ := m.store.ResolveConfig(site, m.defaults)
 	public := merged.Public != nil && *merged.Public
 

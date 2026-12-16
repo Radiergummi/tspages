@@ -1,0 +1,103 @@
+package multihost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+
+	"tspages/internal/serve"
+	"tspages/internal/web"
+
+	"tailscale.com/client/local"
+	"tailscale.com/tsnet"
+)
+
+// ServiceHost listens for Tailscale Services on the control plane's node.
+type ServiceHost interface {
+	// ListenService listens on port of svc:<site> and returns the listener
+	// and the service's FQDN.
+	ListenService(site string, port uint16, terminateTLS bool) (net.Listener, string, error)
+	// NodeID returns the host node's stable ID.
+	NodeID(ctx context.Context) (string, error)
+}
+
+type tsnetHost struct {
+	srv *tsnet.Server
+	lc  *local.Client
+}
+
+// NewTSNetHost returns a ServiceHost backed by the control plane's tsnet
+// server. Service connections arrive from a local address; WhoIs on the
+// control plane still resolves the visitor because tsnet registers each
+// proxied connection with RegisterIPPortIdentity (ipn/ipnlocal/serve.go).
+// Recheck spike check 1 on every tailscale.com upgrade.
+func NewTSNetHost(srv *tsnet.Server, lc *local.Client) ServiceHost {
+	return &tsnetHost{srv: srv, lc: lc}
+}
+
+func (h *tsnetHost) ListenService(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
+	ln, err := h.srv.ListenService("svc:"+site, tsnet.ServiceModeTCP{Port: port, TerminateTLS: terminateTLS})
+	if err != nil {
+		return nil, "", err
+	}
+	return ln, ln.FQDN, nil
+}
+
+func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {
+	st, err := h.lc.StatusWithoutPeers(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Self == nil {
+		return "", errors.New("status has no self node")
+	}
+	return string(st.Self.ID), nil
+}
+
+// startServiceSite serves a private site as svc:<site> on the control plane.
+// A failed Ensure is logged and recorded; the site listens anyway, so it
+// serves as soon as the definition is fixed.
+func (m *Manager) startServiceSite(site string) (*siteServer, error) {
+	var defErr error
+	if m.definitions != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+		defErr = m.definitions.Ensure(ctx, site)
+		cancel()
+		if defErr != nil {
+			slog.Warn("ensuring service definition failed", "component", "multihost", "site", site, "err", defErr)
+		}
+	}
+
+	ln, fqdn, err := m.host.ListenService(site, 443, true)
+	if err != nil {
+		return nil, fmt.Errorf("listen for service site %q: %w", site, err)
+	}
+
+	handler := serve.NewHandler(m.store, site, m.dnsSuffix, m.defaults)
+	handler.SetPublic(false)
+
+	httpSrv := web.NewServer(m.buildStack(site, handler, m.hostWhoIs, false))
+	go func() {
+		slog.Info("site listening", "component", "multihost", "site", site, "url", "https://"+fqdn, "service", true)
+		if err := httpSrv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("site serve error", "component", "multihost", "site", site, "err", err)
+		}
+	}()
+
+	var redirectSrv *http.Server
+	if httpLn, _, err := m.host.ListenService(site, 80, false); err != nil {
+		slog.Warn("listening for HTTP redirects failed", "component", "multihost", "site", site, "err", err)
+	} else {
+		redirectSrv = web.NewServer(web.HTTPSRedirect(fqdn))
+		go func() {
+			if err := redirectSrv.Serve(httpLn); !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("site redirect serve error", "component", "multihost", "site", site, "err", err)
+			}
+		}()
+	}
+
+	return &siteServer{httpSrv: httpSrv, redirectSrv: redirectSrv, handler: handler, isService: true, defErr: defErr}, nil
+}

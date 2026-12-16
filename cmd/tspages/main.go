@@ -33,6 +33,7 @@ import (
 	"tspages/internal/submissions"
 	"tspages/internal/telemetry"
 	"tspages/internal/tsadapter"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 	"tspages/internal/webhooks"
 
@@ -251,19 +252,25 @@ func run() error {
 		return cop.Handler(mux)
 	}
 
+	whoIsClient := tsadapter.New(lc)
+	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags)
 	mgr := multihost.New(multihost.ManagerConfig{
-		Store:      store,
-		StateDir:   cfg.Tailscale.StateDir,
-		AuthKey:    cfg.Tailscale.AuthKey,
-		Tags:       cfg.Tailscale.Tags,
-		DNSSuffix:  dnsSuffix,
-		Defaults:   cfg.Defaults,
-		MaxSites:   cfg.Server.MaxSites,
-		BuildStack: buildStack,
+		Store:       store,
+		StateDir:    cfg.Tailscale.StateDir,
+		AuthKey:     cfg.Tailscale.AuthKey,
+		Tags:        cfg.Tailscale.Tags,
+		DNSSuffix:   dnsSuffix,
+		Defaults:    cfg.Defaults,
+		MaxSites:    cfg.Server.MaxSites,
+		BuildStack:  buildStack,
+		Services:    cfg.Tailscale.Services,
+		Host:        multihost.NewTSNetHost(srv, lc),
+		HostWhoIs:   whoIsClient,
+		Definitions: definitions,
+		Devices:     devices,
 	})
 	defer mgr.Close()
 
-	whoIsClient := tsadapter.New(lc)
 	withAuth := auth.Middleware(whoIsClient, cfg.Tailscale.Capability)
 	denyRateLimit := func(w http.ResponseWriter, r *http.Request) {
 		web.RenderError(w, r, http.StatusTooManyRequests, "Rate limit exceeded. Please wait a moment and try again.")

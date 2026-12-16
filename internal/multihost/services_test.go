@@ -1,0 +1,370 @@
+package multihost
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"tspages/internal/auth"
+	"tspages/internal/serve"
+	"tspages/internal/storage"
+	"tspages/internal/tsservice"
+)
+
+const testSuffix = "example.ts.net"
+
+// events records the order of fake host and definition calls.
+type events struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (e *events) add(s string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.list = append(e.list, s)
+}
+
+func (e *events) all() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.list...)
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type listenCall struct {
+	site         string
+	port         uint16
+	terminateTLS bool
+}
+
+type trackedListener struct {
+	net.Listener
+	mu     sync.Mutex
+	closed bool
+}
+
+func (l *trackedListener) Close() error {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	return l.Listener.Close()
+}
+
+func (l *trackedListener) isClosed() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed
+}
+
+type fakeHost struct {
+	ev        *events
+	mu        sync.Mutex
+	calls     []listenCall
+	listeners map[uint16]*trackedListener
+	closed    bool
+}
+
+func (h *fakeHost) ListenService(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", err
+	}
+	tl := &trackedListener{Listener: ln}
+	h.mu.Lock()
+	h.calls = append(h.calls, listenCall{site, port, terminateTLS})
+	if h.listeners == nil {
+		h.listeners = make(map[uint16]*trackedListener)
+	}
+	h.listeners[port] = tl
+	h.mu.Unlock()
+	h.ev.add(fmt.Sprintf("listen %s:%d", site, port))
+	return tl, site + "." + testSuffix, nil
+}
+
+func (h *fakeHost) NodeID(context.Context) (string, error) { return "nHost", nil }
+
+func (h *fakeHost) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	return nil
+}
+
+func (h *fakeHost) callList() []listenCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]listenCall(nil), h.calls...)
+}
+
+func (h *fakeHost) addr(t *testing.T, port uint16) string {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ln, ok := h.listeners[port]
+	if !ok {
+		t.Fatalf("no listener on service port %d", port)
+	}
+	return ln.Addr().String()
+}
+
+type fakeDefs struct {
+	ev        *events
+	ensureErr error
+}
+
+func (d *fakeDefs) Ensure(_ context.Context, site string) error {
+	d.ev.add("ensure " + site)
+	return d.ensureErr
+}
+
+func (d *fakeDefs) Delete(_ context.Context, site string) error {
+	d.ev.add("delete " + site)
+	return nil
+}
+
+func (d *fakeDefs) ListManaged(context.Context) ([]string, error) {
+	d.ev.add("list")
+	return nil, nil
+}
+
+func (d *fakeDefs) Approval(_ context.Context, site, _ string) (tsservice.Approval, error) {
+	d.ev.add("approval " + site)
+	return tsservice.Approved, nil
+}
+
+type errWhoIs struct{}
+
+func (errWhoIs) WhoIs(context.Context, string) (*auth.WhoIsResult, error) {
+	return nil, errors.New("peer not found")
+}
+
+type servicesFixture struct {
+	m     *Manager
+	store *storage.Store
+	host  *fakeHost
+	defs  *fakeDefs
+	ev    *events
+	nodes *startLog
+}
+
+func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
+	t.Helper()
+	ev := &events{}
+	host := &fakeHost{ev: ev}
+	defs := &fakeDefs{ev: ev}
+	store := storage.New(t.TempDir())
+	m := New(ManagerConfig{
+		Store:       store,
+		StateDir:    t.TempDir(),
+		DNSSuffix:   testSuffix,
+		MaxSites:    10,
+		Services:    services,
+		Host:        host,
+		HostWhoIs:   errWhoIs{},
+		Definitions: defs,
+		BuildStack: func(_ string, _ *serve.Handler, whoIs auth.WhoIsClient, _ bool) http.Handler {
+			return auth.Middleware(whoIs, "example.com/cap/pages")(http.NotFoundHandler())
+		},
+	})
+	nodes := &startLog{}
+	m.startNode = nodes.starter()
+
+	if err := store.CreateSite("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if public {
+		if _, err := store.CreateDeployment("docs", "d1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkComplete("docs", "d1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ActivateDeployment("docs", "d1"); err != nil {
+			t.Fatal(err)
+		}
+		boolTrue := true
+		if err := store.WriteDeploymentConfig("docs", "d1", storage.SiteConfig{Public: &boolTrue}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(m.Close)
+	return &servicesFixture{m: m, store: store, host: host, defs: defs, ev: ev, nodes: nodes}
+}
+
+func noRedirectClient() *http.Client {
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func TestServicesMode_PrivateSiteUsesService(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	got := f.host.callList()
+	want := []listenCall{{"docs", 443, true}, {"docs", 80, false}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("ListenService calls = %v, want %v", got, want)
+	}
+	evs := f.ev.all()
+	if len(evs) == 0 || evs[0] != "ensure docs" {
+		t.Errorf("events = %v, want Ensure first", evs)
+	}
+	if f.nodes.count() != 0 {
+		t.Errorf("node starter called %d times, want 0", f.nodes.count())
+	}
+}
+
+func TestServicesMode_PublicSiteUsesNode(t *testing.T) {
+	f := newServicesFixture(t, true, true)
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if f.nodes.count() != 1 {
+		t.Errorf("node starter called %d times, want 1", f.nodes.count())
+	}
+	if evs := f.ev.all(); len(evs) != 0 {
+		t.Errorf("host/definitions touched: %v", evs)
+	}
+}
+
+func TestServicesMode_Off_UsesNodes(t *testing.T) {
+	f := newServicesFixture(t, false, false)
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if f.nodes.count() != 1 {
+		t.Errorf("node starter called %d times, want 1", f.nodes.count())
+	}
+	if evs := f.ev.all(); len(evs) != 0 {
+		t.Errorf("host/definitions touched: %v", evs)
+	}
+}
+
+func TestServiceSite_RedirectsHTTP(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	resp, err := noRedirectClient().Get("http://" + f.host.addr(t, 80) + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusPermanentRedirect {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusPermanentRedirect)
+	}
+	if loc, want := resp.Header.Get("Location"), "https://docs."+testSuffix+"/"; loc != want {
+		t.Errorf("Location = %q, want %q", loc, want)
+	}
+}
+
+func TestServiceSite_UnknownCallerForbidden(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	resp, err := noRedirectClient().Get("http://" + f.host.addr(t, 443) + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusForbidden)
+	}
+}
+
+func TestServiceSite_CloseKeepsHost(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if err := f.m.StopServer("docs"); err != nil {
+		t.Fatalf("StopServer: %v", err)
+	}
+
+	for _, port := range []uint16{443, 80} {
+		f.host.mu.Lock()
+		ln := f.host.listeners[port]
+		f.host.mu.Unlock()
+		// Serve closes the listener itself if Shutdown ran before it started.
+		deadline := time.Now().Add(2 * time.Second)
+		for !ln.isClosed() && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !ln.isClosed() {
+			t.Errorf("listener on port %d not closed", port)
+		}
+	}
+	f.host.mu.Lock()
+	closed := f.host.closed
+	f.host.mu.Unlock()
+	if closed {
+		t.Error("host was closed")
+	}
+}
+
+func TestServiceSite_EnsureErrorStillListens(t *testing.T) {
+	buf := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	f := newServicesFixture(t, true, false)
+	f.defs.ensureErr = fmt.Errorf("ensure svc:docs: %w", tsservice.ErrNameTaken)
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+
+	if n := len(f.host.callList()); n != 2 {
+		t.Errorf("ListenService called %d times, want 2", n)
+	}
+	f.m.mu.Lock()
+	ss := f.m.servers["docs"]
+	f.m.mu.Unlock()
+	if ss == nil || !ss.isService {
+		t.Fatalf("site not running as service: %+v", ss)
+	}
+	if !errors.Is(ss.defErr, tsservice.ErrNameTaken) {
+		t.Errorf("defErr = %v, want ErrNameTaken", ss.defErr)
+	}
+	if logs := buf.String(); !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "site=docs") {
+		t.Errorf("no warning logged for site: %s", logs)
+	}
+}
