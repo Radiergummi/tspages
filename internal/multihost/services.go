@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 
 	"tspages/internal/serve"
 	"tspages/internal/web"
@@ -25,8 +26,12 @@ type ServiceHost interface {
 }
 
 type tsnetHost struct {
-	srv *tsnet.Server
-	lc  *local.Client
+	lc *local.Client
+
+	// mu serialises listen and close: tsnet reads and writes the serve
+	// config without a lock, so concurrent calls fail with ErrETagMismatch.
+	mu     sync.Mutex
+	listen func(site string, port uint16, terminateTLS bool) (net.Listener, string, error)
 }
 
 // NewTSNetHost returns a ServiceHost backed by the control plane's tsnet
@@ -35,15 +40,39 @@ type tsnetHost struct {
 // proxied connection with RegisterIPPortIdentity (ipn/ipnlocal/serve.go).
 // Recheck spike check 1 on every tailscale.com upgrade.
 func NewTSNetHost(srv *tsnet.Server, lc *local.Client) ServiceHost {
-	return &tsnetHost{srv: srv, lc: lc}
+	return &tsnetHost{
+		lc: lc,
+		listen: func(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
+			ln, err := srv.ListenService("svc:"+site, tsnet.ServiceModeTCP{Port: port, TerminateTLS: terminateTLS})
+			if err != nil {
+				return nil, "", err
+			}
+			return ln, ln.FQDN, nil
+		},
+	}
 }
 
 func (h *tsnetHost) ListenService(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
-	ln, err := h.srv.ListenService("svc:"+site, tsnet.ServiceModeTCP{Port: port, TerminateTLS: terminateTLS})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ln, fqdn, err := h.listen(site, port, terminateTLS)
 	if err != nil {
 		return nil, "", err
 	}
-	return ln, ln.FQDN, nil
+	return &lockedListener{Listener: ln, mu: &h.mu}, fqdn, nil
+}
+
+// lockedListener closes under the host's lock, since closing a service
+// listener rewrites the serve config too.
+type lockedListener struct {
+	net.Listener
+	mu *sync.Mutex
+}
+
+func (l *lockedListener) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Listener.Close()
 }
 
 func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {

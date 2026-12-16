@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -367,4 +368,55 @@ func TestServiceSite_EnsureErrorStillListens(t *testing.T) {
 	if logs := buf.String(); !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "site=docs") {
 		t.Errorf("no warning logged for site: %s", logs)
 	}
+}
+
+// overlapDetector fails the test when calls into tsnet's serve config overlap.
+type overlapDetector struct {
+	t      *testing.T
+	active atomic.Int32
+}
+
+func (d *overlapDetector) enter() {
+	if d.active.Add(1) > 1 {
+		d.t.Error("concurrent serve config access")
+	}
+	time.Sleep(2 * time.Millisecond)
+	d.active.Add(-1)
+}
+
+type detectingListener struct {
+	net.Listener
+	d *overlapDetector
+}
+
+func (l *detectingListener) Close() error {
+	l.d.enter()
+	return l.Listener.Close()
+}
+
+func TestTSNetHost_SerialisesListenAndClose(t *testing.T) {
+	d := &overlapDetector{t: t}
+	h := &tsnetHost{listen: func(site string, _ uint16, _ bool) (net.Listener, string, error) {
+		d.enter()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, "", err
+		}
+		return &detectingListener{Listener: ln, d: d}, site + "." + testSuffix, nil
+	}}
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			ln, _, err := h.ListenService(fmt.Sprintf("site%d", i), 443, true)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err := ln.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }
