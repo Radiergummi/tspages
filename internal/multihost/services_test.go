@@ -136,6 +136,7 @@ func (h *fakeHost) addr(t *testing.T, port uint16) string {
 type fakeDefs struct {
 	ev        *events
 	ensureErr error
+	deleteErr error
 }
 
 func (d *fakeDefs) Ensure(_ context.Context, site string) error {
@@ -145,7 +146,7 @@ func (d *fakeDefs) Ensure(_ context.Context, site string) error {
 
 func (d *fakeDefs) Delete(_ context.Context, site string) error {
 	d.ev.add("delete " + site)
-	return nil
+	return d.deleteErr
 }
 
 func (d *fakeDefs) ListManaged(context.Context) ([]string, error) {
@@ -169,8 +170,10 @@ type servicesFixture struct {
 	store *storage.Store
 	host  *fakeHost
 	defs  *fakeDefs
+	devs  *fakeDevices
 	ev    *events
 	nodes *startLog
+	cfg   ManagerConfig
 }
 
 func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
@@ -178,20 +181,24 @@ func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
 	ev := &events{}
 	host := &fakeHost{ev: ev}
 	defs := &fakeDefs{ev: ev}
+	devs := &fakeDevices{ev: ev}
 	store := storage.New(t.TempDir())
-	m := New(ManagerConfig{
+	cfg := ManagerConfig{
 		Store:       store,
 		StateDir:    t.TempDir(),
+		Tags:        []string{"tag:pages"},
 		DNSSuffix:   testSuffix,
 		MaxSites:    10,
 		Services:    services,
 		Host:        host,
 		HostWhoIs:   errWhoIs{},
 		Definitions: defs,
+		Devices:     devs,
 		BuildStack: func(_ string, _ *serve.Handler, whoIs auth.WhoIsClient, _ bool) http.Handler {
 			return auth.Middleware(whoIs, "example.com/cap/pages")(http.NotFoundHandler())
 		},
-	})
+	}
+	m := New(cfg)
 	nodes := &startLog{}
 	m.startNode = nodes.starter()
 
@@ -214,7 +221,7 @@ func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
 		}
 	}
 	t.Cleanup(m.Close)
-	return &servicesFixture{m: m, store: store, host: host, defs: defs, ev: ev, nodes: nodes}
+	return &servicesFixture{m: m, store: store, host: host, defs: defs, devs: devs, ev: ev, nodes: nodes, cfg: cfg}
 }
 
 func noRedirectClient() *http.Client {

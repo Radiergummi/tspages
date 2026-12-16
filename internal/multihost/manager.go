@@ -30,8 +30,9 @@ type siteServer struct {
 	handler     *serve.Handler
 	closer      func() error // if set, used instead of default close logic
 	isPublic    bool
-	isService   bool  // served via ListenService on the control plane; ts is nil
-	defErr      error // last error from Definitions.Ensure
+	isService   bool           // served via ListenService on the control plane; ts is nil
+	defErr      error          // last error from Definitions.Ensure
+	svcLns      []net.Listener // service listeners, closed in Close to un-advertise the service
 }
 
 func (ss *siteServer) Close() error {
@@ -46,6 +47,11 @@ func (ss *siteServer) Close() error {
 	if ss.redirectSrv != nil {
 		if err := ss.redirectSrv.Shutdown(ctx); err != nil {
 			slog.Warn("graceful shutdown of redirect server failed", "component", "multihost", "err", err)
+		}
+	}
+	for _, ln := range ss.svcLns {
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Warn("closing service listener failed", "component", "multihost", "err", err)
 		}
 	}
 	if ss.ts == nil {
@@ -171,11 +177,11 @@ func (m *Manager) EnsureServer(site string) error {
 	m.starting[site] = ch
 	m.mu.Unlock()
 
-	// Close the old server (if restarting) outside the lock.
+	// Retire the old server (if restarting) outside the lock.
 	// The starting guard prevents concurrent starts for the same site.
 	if old != nil {
 		slog.Info("restarting site", "component", "multihost", "site", site)
-		old.Close() //nolint:errcheck // best-effort shutdown of old server
+		m.retire(site, old)
 	}
 
 	ss, err := m.startSite(site)
@@ -244,6 +250,15 @@ func (m *Manager) startNodeSite(site string) (*siteServer, error) {
 		srv.Close() //nolint:errcheck // cleanup on error path
 		return nil, fmt.Errorf("listen for site %q: %w", site, err)
 	}
+	if m.services {
+		ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+		if st, err := lc.StatusWithoutPeers(ctx); err != nil || st.Self == nil {
+			slog.Warn("reading node ID failed", "component", "multihost", "site", site, "err", err)
+		} else {
+			m.writeNodeID(site, string(st.Self.ID))
+		}
+		cancel()
+	}
 
 	httpSrv := web.NewServer(h)
 	go func() {
@@ -292,21 +307,33 @@ func (m *Manager) StopServer(site string) error {
 	m.mu.Unlock()
 
 	slog.Info("stopping site", "component", "multihost", "site", site)
-	return ss.Close()
+	err := ss.Close()
+	if ss.isService {
+		m.deleteDefinition(site)
+	}
+	return err
 }
 
-// StartExistingSites starts servers for all created sites.
+// StartExistingSites starts servers for all created sites, a few at a time,
+// so one slow API call doesn't delay the others.
 // Sites without an active deployment will serve a placeholder page.
 func (m *Manager) StartExistingSites() error {
 	sites, err := m.store.ListSites()
 	if err != nil {
 		return fmt.Errorf("listing sites: %w", err)
 	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for _, s := range sites {
-		if err := m.EnsureServer(s.Name); err != nil {
-			slog.Warn("failed to start site", "component", "multihost", "site", s.Name, "err", err)
-		}
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			if err := m.EnsureServer(s.Name); err != nil {
+				slog.Warn("failed to start site", "component", "multihost", "site", s.Name, "err", err)
+			}
+		})
 	}
+	wg.Wait()
 	return nil
 }
 
