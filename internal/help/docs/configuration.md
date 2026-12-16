@@ -175,7 +175,7 @@ Things to know before turning it on:
 - **Clients.** Tailscale clients need v1.94 or later to reach a service. On v1.86 to v1.93, they
   need `--accept-routes`.
 - **Approval.** Each service host must be approved. Approve it in the admin console, or let
-  `autoApprovers` do it (see Policy below). Until then the site shows "pending approval" and
+  `autoApprovers` do it (see Policy below). Until then the site shows "Service pending approval" and
   gets no traffic.
 
 ### OAuth scopes
@@ -196,8 +196,8 @@ secret, tspages can't call the API at all: define `svc:<site>` by hand (ports `t
 
 ### Policy
 
-A service needs two grants, both in addition to the app grant that gives users access. The
-capability grant must target the host's tag; a grant with `dst: ["svc:<site>"]` and `app` does not
+A service needs a network grant to the service, plus the app grant on the host's tag. The
+app grant must target the host's tag (no `ip`); a grant with `dst: ["svc:<site>"]` and `app` does not
 deliver the capability. See [Authorization](authorization).
 
 ```json
@@ -232,7 +232,7 @@ the name. Until the device is gone, the site shows "Name held by an old device".
 
 tspages deletes only a device it recorded as its own, or else the one named `<site>` in your
 tailnet that carries only the tags from `tailscale.tags`. If it can't (no `devices:core` scope, or
-no matching device), it logs which device to delete in the admin console; the site starts once
+no matching device), it logs which device to delete in the admin console; the site starts serving once
 you have.
 
 ### Turning services mode off
