@@ -55,6 +55,18 @@
     @apply rounded-full px-3.5 py-1.5 text-xs font-semibold text-muted no-underline outline-hidden transition-all duration-150 ease-in-out select-none hover:-translate-y-[0.5px] hover:bg-base-100 hover:text-black focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:ring-offset-2 focus-visible:ring-offset-paper active:translate-y-[0.5px] active:shadow-none aria-[current=step]:bg-blue-500 aria-[current=step]:text-white aria-[current=step]:shadow-sm aria-[current=step]:hover:bg-blue-600 aria-[current=step]:hover:text-white dark:shadow-xs dark:hover:bg-base-900 dark:hover:text-base-200 dark:hover:shadow-sm dark:focus-visible:ring-offset-black;
   }
 
+  .pill-ok {
+    @apply bg-green-600/10 text-green-700 dark:bg-green-400/10 dark:text-green-400;
+  }
+
+  .pill-warning {
+    @apply bg-amber-600/10 text-amber-700 dark:bg-amber-400/10 dark:text-amber-400;
+  }
+
+  .pill-error {
+    @apply bg-red-600/10 text-red-600 dark:bg-red-400/10 dark:text-red-400;
+  }
+
   .btn-icon {
     @apply cursor-pointer rounded-full border-0 bg-transparent p-1.5 text-muted outline-hidden transition-all duration-150 ease-in-out select-none hover:bg-base-100 hover:text-black focus-visible:ring-2 focus-visible:ring-blue-500/40 active:bg-base-200 dark:hover:bg-base-800 dark:hover:text-base-200 dark:active:bg-base-700;
   }

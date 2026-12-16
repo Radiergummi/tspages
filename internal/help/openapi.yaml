@@ -1151,7 +1151,25 @@ components:
         url:
           type: string
           format: uri
+        hosting:
+          $ref: "#/components/schemas/Hosting"
       required: [deployment_id, site, url]
+
+    Hosting:
+      type: string
+      enum: [node, approved, pending, name-taken, error, unknown]
+      description: |
+        How the site is hosted. Only present in services mode.
+        `node`: the site has its own Tailscale device.
+        `approved`, `pending`: the site is a Tailscale Service with that
+        approval state; a pending service receives no traffic until it is
+        approved in the admin console.
+        `name-taken`: an old device holds the service name; delete it in the
+        admin console.
+        `error`: creating the service definition failed (for example the
+        service limit); the site's status in the admin UI has details.
+        `unknown`: the approval state could not be read, or the site is not
+        running.
 
     DeploymentInfo:
       type: object
@@ -1203,6 +1221,8 @@ components:
           format: date-time
         can_deploy:
           type: boolean
+        hosting:
+          $ref: "#/components/schemas/Hosting"
       required: [name, requests]
 
     UserInfo:
@@ -1762,6 +1782,8 @@ components:
           enum: [running, stopped]
         active_deployment:
           type: string
+        hosting:
+          $ref: "#/components/schemas/Hosting"
       required: [status, site, server]
 
   securitySchemes:

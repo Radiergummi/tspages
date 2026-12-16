@@ -107,9 +107,14 @@ type Manager struct {
 	devices     tsservice.Devices
 	apiTimeout  time.Duration
 
+	now func() time.Time
+
 	mu       sync.Mutex
 	servers  map[string]*siteServer
 	starting map[string]chan struct{} // closed when startup completes
+
+	approvalMu sync.Mutex
+	approvals  map[string]approvalEntry
 }
 
 func New(cfg ManagerConfig) *Manager {
@@ -131,6 +136,9 @@ func New(cfg ManagerConfig) *Manager {
 		definitions: cfg.Definitions,
 		devices:     cfg.Devices,
 		apiTimeout:  cfg.APITimeout,
+
+		now:       time.Now,
+		approvals: make(map[string]approvalEntry),
 	}
 	if m.apiTimeout == 0 {
 		m.apiTimeout = 15 * time.Second

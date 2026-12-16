@@ -21,12 +21,14 @@ import (
 type SiteManager interface {
 	EnsureServer(site string) error
 	StopServer(site string) error
+	ServiceStatus(site string) string
 }
 
 type DeployResponse struct {
 	DeploymentID string `json:"deployment_id"`
 	Site         string `json:"site"`
 	URL          string `json:"url"`
+	Hosting      string `json:"hosting,omitempty"`
 }
 
 type Handler struct {
@@ -295,6 +297,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		DeploymentID: id,
 		Site:         site,
 		URL:          fmt.Sprintf("https://%s.%s/", site, h.dnsSuffix),
+		Hosting:      h.manager.ServiceStatus(site),
 	}
 	writeJSON(w, resp)
 

@@ -57,6 +57,10 @@ tailnet's DNS suffix and constructing `https://pages.<suffix>`. Override with:
 | `--no-activate` | Upload without switching live traffic   |
 | `-m`            | Deployment comment (e.g. `-m "v2.1.0"`) |
 
+In services mode, the CLI prints a warning when the site's Tailscale Service isn't serving yet
+(pending approval, name held by an old device, or a failed service definition). The deploy itself
+still succeeds and the exit code stays 0.
+
 ## Examples
 
 ```bash

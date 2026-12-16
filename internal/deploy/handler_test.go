@@ -23,7 +23,10 @@ func (r *errReader) Read([]byte) (int, error) { return 0, r.err }
 type mockManager struct {
 	ensured map[string]int
 	stopped map[string]int
+	hosting string
 }
+
+func (m *mockManager) ServiceStatus(string) string { return m.hosting }
 
 func newMockManager() *mockManager {
 	return &mockManager{ensured: make(map[string]int), stopped: make(map[string]int)}
@@ -565,5 +568,39 @@ func TestHandler_SiteNameValidForLabelButTooLongForSuffix(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400 for name too long with suffix", rec.Code)
+	}
+}
+
+func TestDeploy_ResponseIncludesHosting(t *testing.T) {
+	store := storage.New(t.TempDir())
+	mgr := newMockManager()
+	mgr.hosting = "name-taken"
+	h := NewHandler(HandlerConfig{Store: store, Manager: mgr, MaxUploadMB: 10, MaxDeployments: 10, DNSSuffix: testDNSSuffix})
+
+	body := makeZip(t, map[string]string{"index.html": "<h1>Hi</h1>"})
+	req := httptest.NewRequest("POST", "/deploy/docs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/zip")
+	req = withCaps(req, []auth.Cap{{Access: "deploy", Sites: []string{"docs"}}})
+	req.SetPathValue("site", "docs")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"hosting":"name-taken"`) {
+		t.Errorf("body = %s, want hosting name-taken", rec.Body.String())
+	}
+
+	mgr.hosting = ""
+	body = makeZip(t, map[string]string{"index.html": "<h1>Hi</h1>"})
+	req = httptest.NewRequest("POST", "/deploy/docs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/zip")
+	req = withCaps(req, []auth.Cap{{Access: "deploy", Sites: []string{"docs"}}})
+	req.SetPathValue("site", "docs")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if strings.Contains(rec.Body.String(), "hosting") {
+		t.Errorf("body = %s, want no hosting field when empty", rec.Body.String())
 	}
 }

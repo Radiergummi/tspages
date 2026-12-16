@@ -138,6 +138,11 @@ type fakeDefs struct {
 	ensureErr error
 	deleteErr error
 	managed   []string
+
+	mu          sync.Mutex
+	approval    tsservice.Approval
+	approvalErr error
+	approvals   int
 }
 
 func (d *fakeDefs) Ensure(_ context.Context, site string) error {
@@ -157,7 +162,16 @@ func (d *fakeDefs) ListManaged(context.Context) ([]string, error) {
 
 func (d *fakeDefs) Approval(_ context.Context, site, _ string) (tsservice.Approval, error) {
 	d.ev.add("approval " + site)
-	return tsservice.Approved, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.approvals++
+	if d.approvalErr != nil {
+		return tsservice.Unknown, d.approvalErr
+	}
+	if d.approval == "" {
+		return tsservice.Approved, nil
+	}
+	return d.approval, nil
 }
 
 type errWhoIs struct{}
@@ -427,4 +441,81 @@ func TestTSNetHost_SerialisesListenAndClose(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestServiceStatus(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(f *servicesFixture)
+		want  string
+	}{
+		{"node", func(f *servicesFixture) {}, "node"},
+		{"approved", func(f *servicesFixture) { f.defs.approval = tsservice.Approved }, "approved"},
+		{"pending", func(f *servicesFixture) { f.defs.approval = tsservice.Pending }, "pending"},
+		{"name-taken", func(f *servicesFixture) {
+			f.defs.ensureErr = fmt.Errorf("creating svc:docs: %w", tsservice.ErrNameTaken)
+		}, "name-taken"},
+		{"error", func(f *servicesFixture) { f.defs.ensureErr = errors.New("service limit reached") }, "error"},
+		{"unknown without API", func(f *servicesFixture) { f.m.definitions = nil }, "unknown"},
+		{"unknown on lookup failure", func(f *servicesFixture) { f.defs.approvalErr = errors.New("boom") }, "unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newServicesFixture(t, true, tt.name == "node")
+			tt.setup(f)
+			if err := f.m.EnsureServer("docs"); err != nil {
+				t.Fatalf("EnsureServer: %v", err)
+			}
+			if got := f.m.ServiceStatus("docs"); got != tt.want {
+				t.Errorf("ServiceStatus = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestServiceStatus_NotRunningOrOff(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	if got := f.m.ServiceStatus("docs"); got != "unknown" {
+		t.Errorf("stopped site: ServiceStatus = %q, want unknown", got)
+	}
+	off := newServicesFixture(t, false, false)
+	if err := off.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if got := off.m.ServiceStatus("docs"); got != "" {
+		t.Errorf("services off: ServiceStatus = %q, want empty", got)
+	}
+	if n := off.defs.approvals; n != 0 {
+		t.Errorf("services off made %d approval calls, want 0", n)
+	}
+}
+
+func TestServiceStatus_CachesApproval(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	now := time.Now()
+	f.m.now = func() time.Time { return now }
+	f.defs.approval = tsservice.Pending
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 3 {
+		if got := f.m.ServiceStatus("docs"); got != "pending" {
+			t.Fatalf("ServiceStatus = %q, want pending", got)
+		}
+	}
+	if f.defs.approvals != 1 {
+		t.Fatalf("approval calls = %d, want 1 within the cache window", f.defs.approvals)
+	}
+
+	f.defs.mu.Lock()
+	f.defs.approval = tsservice.Approved
+	f.defs.mu.Unlock()
+	now = now.Add(31 * time.Second)
+	if got := f.m.ServiceStatus("docs"); got != "approved" {
+		t.Errorf("ServiceStatus after expiry = %q, want approved", got)
+	}
+	if f.defs.approvals != 2 {
+		t.Errorf("approval calls = %d, want 2", f.defs.approvals)
+	}
 }

@@ -141,9 +141,29 @@ func TestHealthHandler_NoAnalytics(t *testing.T) {
 // mockChecker implements SiteHealthChecker for testing.
 type mockChecker struct {
 	running map[string]bool
+	hosting string
 }
 
 func (m *mockChecker) IsRunning(site string) bool { return m.running[site] }
+
+func (m *mockChecker) ServiceStatus(string) string { return m.hosting }
+
+func TestSiteHealth_IncludesHosting(t *testing.T) {
+	store := setupStore(t)
+	checker := &mockChecker{running: map[string]bool{"docs": true}, hosting: "pending"}
+	h := &SiteHealthHandler{store: store, checker: checker}
+
+	req := reqWithAuth("GET", "/sites/docs/healthz", adminCaps, adminID)
+	req.SetPathValue("site", "docs")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	var resp map[string]any
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp["hosting"] != "pending" {
+		t.Errorf("hosting = %v, want pending", resp["hosting"])
+	}
+}
 
 func TestSiteHealthHandler_Running(t *testing.T) {
 	store := setupStore(t)

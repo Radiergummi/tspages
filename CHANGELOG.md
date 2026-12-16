@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- In services mode, the site page, the site health endpoint, the deploy response and
+  `tspages deploy` show whether a private site's Tailscale Service is approved, still pending
+  approval, blocked by an old device holding the name, or failed.
+
 ## [0.8.0] - 2026-12-16
 
 ### Added

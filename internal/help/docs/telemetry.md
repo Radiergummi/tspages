@@ -56,6 +56,10 @@ Response (200 when healthy, 503 when the server is stopped):
 }
 ```
 
+In services mode, the response also has a `hosting` field: `node`, `approved`, `pending`,
+`name-taken`, `error` or `unknown`. A `pending` service receives no traffic until you approve it in
+the admin console; `name-taken` means an old device holds the name and must be deleted there.
+
 Requires `view` (or `admin`) capability for the site.
 
 ### Local health listener

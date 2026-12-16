@@ -320,6 +320,7 @@ func run() error {
 		Recorder:  recorder,
 		DNSSuffix: dnsSuffix,
 		Ensurer:   mgr,
+		Hosting:   mgr,
 		Defaults:  cfg.Defaults,
 		Notifier:  webhookNotifier,
 	})
