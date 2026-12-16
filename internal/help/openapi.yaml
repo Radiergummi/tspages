@@ -1155,7 +1155,7 @@ components:
           $ref: "#/components/schemas/Hosting"
         hosting_error:
           type: string
-          description: Why the service definition failed; present when `hosting` is `error`.
+          description: Why the service definition failed; present when `hosting` is `name-taken` or `error`.
       required: [deployment_id, site, url]
 
     Hosting:
@@ -1228,7 +1228,7 @@ components:
           $ref: "#/components/schemas/Hosting"
         hosting_error:
           type: string
-          description: Why the service definition failed; present when `hosting` is `error`.
+          description: Why the service definition failed; present when `hosting` is `name-taken` or `error`.
       required: [name, requests]
 
     UserInfo:
@@ -1792,7 +1792,7 @@ components:
           $ref: "#/components/schemas/Hosting"
         hosting_error:
           type: string
-          description: Why the service definition failed; present when `hosting` is `error`.
+          description: Why the service definition failed; present when `hosting` is `name-taken` or `error`.
       required: [status, site, server]
 
   securitySchemes:

@@ -177,6 +177,12 @@ Things to know before turning it on:
 - **Approval.** Each service host must be approved. Approve it in the admin console, or let
   `autoApprovers` do it (see Policy below). Until then the site shows "Service pending approval" and
   gets no traffic.
+- **Health checks.** The site health endpoint reports `status: ok` for a running service site even
+  when its `hosting` is `pending` or `name-taken` and it gets no traffic. Monitors should check
+  `hosting` too (see [Telemetry](telemetry)).
+- **Names.** A private site can't have the control plane's name (`tailscale.hostname`), since the
+  control plane's device holds it. Such a site shows the error and serves nothing until you rename
+  one of them.
 
 ### OAuth scopes
 
@@ -230,17 +236,19 @@ When a site starts as a service, tspages deletes the site's old device, because 
 create `svc:<site>` while a device with that name exists (409). Logging the device out doesn't free
 the name. Until the device is gone, the site shows "Name held by an old device".
 
-tspages deletes only a device it recorded as its own, or else the one named `<site>` in your
-tailnet that carries only the tags from `tailscale.tags`. If it can't (no `devices:core` scope, or
-no matching device), it logs which device to delete in the admin console; the site starts serving once
-you have.
+tspages deletes only the device that the site's own tsnet state (`<state_dir>/sites/<site>`) is
+logged in as, never a device it finds by name, and never the control plane. A site whose state
+never logged in has no device to delete. If deleting fails (no `devices:core` scope, for example),
+tspages logs which device to delete in the admin console and keeps the site's state; once you have,
+the site starts serving on its next deploy or restart.
 
 ### Turning services mode off
 
 With API access, tspages deletes the `svc:<site>` definitions it created (comment
 `managed-by: tspages`) on the next start, and the sites come back as devices. Without API
 access, delete `svc:<site>` in the admin console and remove `<state_dir>/services/<site>`. Until
-then the site isn't started and reports that the service still holds its name.
+then the site stays stopped (its health shows it stopped), and tspages logs which definition to
+delete.
 
 ## Docker
 
