@@ -21,6 +21,7 @@ require (
 	golang.org/x/time v0.16.0
 	modernc.org/sqlite v1.64.0
 	tailscale.com v1.106.5
+	tailscale.com/client/tailscale/v2 v2.12.0
 )
 
 require (

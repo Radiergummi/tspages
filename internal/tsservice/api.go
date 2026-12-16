@@ -1,0 +1,232 @@
+// Package tsservice manages Tailscale Service definitions and the devices
+// behind them through the Tailscale API.
+package tsservice
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	tailscale "tailscale.com/client/tailscale/v2"
+)
+
+// ManagedComment marks service definitions created by tspages.
+const ManagedComment = "managed-by: tspages"
+
+const oAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
+
+var (
+	// ErrNameTaken is returned when a device already holds the service name.
+	ErrNameTaken = errors.New("name held by a device")
+	// ErrMissingScope is returned when the OAuth client lacks a needed scope.
+	ErrMissingScope = errors.New("OAuth client lacks scope")
+)
+
+// Approval is a host's approval state for a service.
+type Approval string
+
+const (
+	Approved Approval = "approved"
+	Pending  Approval = "pending"
+	Unknown  Approval = "unknown"
+)
+
+// Definitions manages service definitions (the "services" scope).
+type Definitions interface {
+	// Ensure creates or updates svc:<site>. Errors wrap ErrNameTaken or ErrMissingScope.
+	Ensure(ctx context.Context, site string) error
+	// Delete removes svc:<site>; a missing definition is not an error.
+	Delete(ctx context.Context, site string) error
+	// ListManaged returns the sites whose definition carries ManagedComment.
+	ListManaged(ctx context.Context) ([]string, error)
+	// Approval reports whether hostNodeID is approved to host svc:<site>.
+	Approval(ctx context.Context, site, hostNodeID string) (Approval, error)
+}
+
+// Devices manages tailnet devices (the "devices:core" scope).
+type Devices interface {
+	// Delete removes a device; a missing device is not an error.
+	Delete(ctx context.Context, nodeID string) error
+	// Find returns the ID of the device named name (full MagicDNS name)
+	// whose tags are all in tags.
+	Find(ctx context.Context, name string, tags []string) (nodeID string, found bool, err error)
+}
+
+type definitions struct {
+	client  *tailscale.Client
+	baseURL string
+	tags    []string
+	http    *http.Client // services-scoped, for endpoints the client lacks
+}
+
+type devices struct {
+	client *tailscale.Client
+}
+
+// NewAPI returns nil, nil when authKey isn't an OAuth client secret.
+func NewAPI(authKey string, tags []string) (Definitions, Devices) {
+	if !strings.HasPrefix(authKey, oAuthClientSecretPrefix) {
+		return nil, nil
+	}
+	secret, query, _ := strings.Cut(authKey, "?")
+	params, _ := url.ParseQuery(query)
+	baseURL := strings.TrimSuffix(params.Get("baseURL"), "/")
+	if baseURL == "" {
+		baseURL = "https://api.tailscale.com"
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, nil
+	}
+
+	client := func(scope string) *tailscale.Client {
+		return &tailscale.Client{
+			BaseURL: base,
+			Auth: &tailscale.OAuth{
+				ClientID:     "tspages",
+				ClientSecret: secret,
+				Scopes:       []string{scope},
+			},
+		}
+	}
+	defs := &definitions{client: client("services"), baseURL: baseURL, tags: tags}
+	defs.http = defs.client.Auth.HTTPClient(&http.Client{}, baseURL)
+	return defs, &devices{client: client("devices:core")}
+}
+
+func serviceName(site string) string { return "svc:" + site }
+
+func status(err error) int {
+	var apiErr tailscale.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status
+	}
+	return 0
+}
+
+func (a *definitions) Ensure(ctx context.Context, site string) error {
+	err := a.client.Services().CreateOrUpdate(ctx, tailscale.Service{
+		Name:    serviceName(site),
+		Ports:   []string{"tcp:443", "tcp:80"},
+		Tags:    a.tags,
+		Comment: ManagedComment,
+	})
+	switch status(err) {
+	case http.StatusConflict:
+		return fmt.Errorf("creating %s: %w: %w", serviceName(site), ErrNameTaken, err)
+	case http.StatusNotFound:
+		return fmt.Errorf("creating %s: %w \"services\": %w", serviceName(site), ErrMissingScope, err)
+	}
+	return err
+}
+
+func (a *definitions) Delete(ctx context.Context, site string) error {
+	err := a.client.Services().Delete(ctx, serviceName(site))
+	if status(err) == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+func (a *definitions) ListManaged(ctx context.Context) ([]string, error) {
+	svcs, err := a.client.Services().List(ctx)
+	if status(err) == http.StatusNotFound {
+		return nil, fmt.Errorf("listing services: %w \"services\": %w", ErrMissingScope, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var sites []string
+	for _, svc := range svcs {
+		if svc.Comment == ManagedComment {
+			sites = append(sites, strings.TrimPrefix(svc.Name, "svc:"))
+		}
+	}
+	return sites, nil
+}
+
+func (a *definitions) Approval(ctx context.Context, site, hostNodeID string) (Approval, error) {
+	u := a.baseURL + "/api/v2/tailnet/-/vip-services/" + url.PathEscape(serviceName(site)) + "/devices"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return Unknown, err
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return Unknown, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return Unknown, fmt.Errorf("reading approval of %s: %w \"services\"", serviceName(site), ErrMissingScope)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return Unknown, fmt.Errorf("reading approval of %s: unexpected status %s", serviceName(site), resp.Status)
+	}
+	var body struct {
+		Hosts []struct {
+			NodeID        string `json:"nodeId"`
+			ApprovalLevel string `json:"approvalLevel"`
+		} `json:"hosts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return Unknown, fmt.Errorf("decoding approval of %s: %w", serviceName(site), err)
+	}
+	for _, h := range body.Hosts {
+		if h.NodeID == hostNodeID && strings.HasPrefix(h.ApprovalLevel, "approved") {
+			return Approved, nil
+		}
+	}
+	return Pending, nil
+}
+
+func deviceErr(err error) error {
+	if status(err) == http.StatusForbidden {
+		return fmt.Errorf("%w \"devices:core\": %w", ErrMissingScope, err)
+	}
+	return err
+}
+
+func (a *devices) Delete(ctx context.Context, nodeID string) error {
+	err := a.client.Devices().Delete(ctx, nodeID)
+	if status(err) == http.StatusNotFound {
+		return nil
+	}
+	return deviceErr(err)
+}
+
+func (a *devices) Find(ctx context.Context, name string, tags []string) (string, bool, error) {
+	devs, err := a.client.Devices().List(ctx)
+	if err != nil {
+		return "", false, deviceErr(err)
+	}
+	want := strings.TrimSuffix(name, ".")
+	for _, d := range devs {
+		if !strings.EqualFold(strings.TrimSuffix(d.Name, "."), want) || len(d.Tags) == 0 {
+			continue
+		}
+		if allIn(d.Tags, tags) {
+			return d.NodeID, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func allIn(have, allowed []string) bool {
+	for _, t := range have {
+		found := false
+		for _, a := range allowed {
+			if a == t {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
