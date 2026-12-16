@@ -56,9 +56,7 @@ func (d *fakeDevices) Delete(ctx context.Context, nodeID string) error {
 
 // useNodeFake makes node sites report their public flag and log closing.
 func (f *servicesFixture) useNodeFake() {
-	f.m.startNode = func(site string) (*siteServer, error) {
-		merged, _ := f.store.ResolveConfig(site, f.m.defaults)
-		public := merged.Public != nil && *merged.Public
+	f.m.startNode = func(site string, public bool) (*siteServer, error) {
 		f.ev.add("start node " + site)
 		return &siteServer{isPublic: public, closer: func() error {
 			f.ev.add("close node " + site)

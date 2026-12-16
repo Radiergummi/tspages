@@ -13,6 +13,7 @@ import (
 	"tspages/internal/auth"
 	dbpkg "tspages/internal/db"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 
 	_ "modernc.org/sqlite"
 )
@@ -147,9 +148,9 @@ type mockChecker struct {
 
 func (m *mockChecker) IsRunning(site string) bool { return m.running[site] }
 
-func (m *mockChecker) ServiceStatus(string) string { return m.hosting }
-
-func (m *mockChecker) ServiceError(string) string { return m.hostErr }
+func (m *mockChecker) Hosting(string) tsservice.Hosting {
+	return tsservice.Hosting{Status: m.hosting, Error: m.hostErr}
+}
 
 func TestSiteHealth_IncludesHosting(t *testing.T) {
 	store := setupStore(t)

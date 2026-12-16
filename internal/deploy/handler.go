@@ -15,14 +15,14 @@ import (
 	"tspages/internal/notify"
 	"tspages/internal/storage"
 	"tspages/internal/telemetry"
+	"tspages/internal/tsservice"
 )
 
 // SiteManager manages per-site tsnet server lifecycle.
 type SiteManager interface {
 	EnsureServer(site string) error
 	StopServer(site string) error
-	ServiceStatus(site string) string
-	ServiceError(site string) string
+	Hosting(site string) tsservice.Hosting
 }
 
 type DeployResponse struct {
@@ -299,9 +299,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		DeploymentID: id,
 		Site:         site,
 		URL:          fmt.Sprintf("https://%s.%s/", site, h.dnsSuffix),
-		Hosting:      h.manager.ServiceStatus(site),
-		HostingError: h.manager.ServiceError(site),
 	}
+	hosting := h.manager.Hosting(site)
+	resp.Hosting, resp.HostingError = hosting.Status, hosting.Error
 	writeJSON(w, resp)
 
 	if h.notifier != nil {

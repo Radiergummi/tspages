@@ -42,11 +42,6 @@ import (
 
 var version = "dev"
 
-// oAuthClientSecretPrefix is the prefix of Tailscale OAuth client secrets.
-// tsnet natively resolves auth keys with this prefix by exchanging the
-// secret for a short-lived API token and minting a per-registration key.
-const oAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
-
 func main() {
 	// Subcommand dispatch — must happen before flag.Parse().
 	if len(os.Args) > 1 {
@@ -112,7 +107,7 @@ func run() error {
 	// parameters unless it sets ephemeral itself. Other parameters
 	// (preauthorized, baseURL) stay the operator's choice.
 	cfg.Tailscale.AuthKey = appendOAuthKeyDefaults(cfg.Tailscale.AuthKey)
-	if strings.HasPrefix(cfg.Tailscale.AuthKey, oAuthClientSecretPrefix) && len(cfg.Tailscale.Tags) == 0 {
+	if strings.HasPrefix(cfg.Tailscale.AuthKey, tsservice.OAuthClientSecretPrefix) && len(cfg.Tailscale.Tags) == 0 {
 		return fmt.Errorf("an OAuth client secret as auth_key requires tailscale.tags " +
 			"(the tags are applied to every tspages server and its minted keys); " +
 			"set tags in the config file or TSPAGES_TAGS")
@@ -501,7 +496,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 // tspages' long-lived servers, so ephemeral=false is merged in unless
 // the secret sets ephemeral itself. Other parameters are kept.
 func appendOAuthKeyDefaults(authKey string) string {
-	if !strings.HasPrefix(authKey, oAuthClientSecretPrefix) {
+	if !strings.HasPrefix(authKey, tsservice.OAuthClientSecretPrefix) {
 		return authKey
 	}
 	// Merge a default rather than skipping on any query: a secret with

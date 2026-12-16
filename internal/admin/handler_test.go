@@ -15,6 +15,7 @@ import (
 	"tspages/internal/auth"
 	dbpkg "tspages/internal/db"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 
 	_ "modernc.org/sqlite"
 )
@@ -26,9 +27,9 @@ type mockEnsurer struct {
 
 type mockHosting struct{ status, err string }
 
-func (m mockHosting) ServiceStatus(string) string { return m.status }
-
-func (m mockHosting) ServiceError(string) string { return m.err }
+func (m mockHosting) Hosting(string) tsservice.Hosting {
+	return tsservice.Hosting{Status: m.status, Error: m.err}
+}
 
 func (m *mockEnsurer) EnsureServer(site string) error {
 	m.ensured = append(m.ensured, site)

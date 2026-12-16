@@ -16,14 +16,13 @@ type approvalEntry struct {
 	at     time.Time
 }
 
-// ServiceStatus reports how the site is hosted: "node", "approved",
-// "pending", "name-taken", "error" or "unknown". It is empty when services
-// mode is off. A site that isn't running reports "unknown". It never calls
-// the API inline: approval is read from a cache that a background refresh
-// keeps fresh, and is "unknown" until the first refresh completes.
-func (m *Manager) ServiceStatus(site string) string {
+// Hosting reports how the site is hosted; see tsservice.Hosting. A site that
+// isn't running reports "unknown". It never calls the API inline: approval is
+// read from a cache that a background refresh keeps fresh, and is "unknown"
+// until the first refresh completes.
+func (m *Manager) Hosting(site string) tsservice.Hosting {
 	if !m.services {
-		return ""
+		return tsservice.Hosting{}
 	}
 
 	m.mu.Lock()
@@ -35,15 +34,15 @@ func (m *Manager) ServiceStatus(site string) string {
 	m.mu.Unlock()
 	switch {
 	case !ok:
-		return "unknown"
+		return tsservice.Hosting{Status: "unknown"}
 	case !ss.isService:
-		return "node"
+		return tsservice.Hosting{Status: "node"}
 	case errors.Is(defErr, tsservice.ErrNameTaken):
-		return "name-taken"
+		return tsservice.Hosting{Status: "name-taken", Error: defErr.Error()}
 	case defErr != nil:
-		return "error"
+		return tsservice.Hosting{Status: "error", Error: defErr.Error()}
 	case m.definitions == nil:
-		return "unknown"
+		return tsservice.Hosting{Status: "unknown"}
 	}
 
 	m.approvalMu.Lock()
@@ -54,20 +53,9 @@ func (m *Manager) ServiceStatus(site string) string {
 		go m.refreshApproval(site)
 	}
 	if ok {
-		return cached.status
+		return tsservice.Hosting{Status: cached.status}
 	}
-	return "unknown"
-}
-
-// ServiceError returns the last error from creating the site's service
-// definition, or "" when there is none.
-func (m *Manager) ServiceError(site string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if ss, ok := m.servers[site]; ok && ss.isService && ss.defErr != nil {
-		return ss.defErr.Error()
-	}
-	return ""
+	return tsservice.Hosting{Status: "unknown"}
 }
 
 func (m *Manager) refreshApproval(site string) {
@@ -98,11 +86,5 @@ func (m *Manager) lookupApproval(site string) string {
 		slog.Warn("reading service approval failed", "component", "multihost", "site", site, "err", err)
 		return "unknown"
 	}
-	switch approval {
-	case tsservice.Approved:
-		return "approved"
-	case tsservice.Pending:
-		return "pending"
-	}
-	return "unknown"
+	return string(approval)
 }

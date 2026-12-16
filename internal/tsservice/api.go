@@ -24,7 +24,10 @@ const ManagedComment = "managed-by: tspages"
 // without a timeout.
 var tokenTimeout = 15 * time.Second
 
-const oAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
+// OAuthClientSecretPrefix is the prefix of Tailscale OAuth client secrets.
+// tsnet natively resolves auth keys with this prefix by exchanging the
+// secret for a short-lived API token and minting a per-registration key.
+const OAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
 
 var (
 	// ErrNameTaken is returned when a device already holds the service name.
@@ -32,6 +35,14 @@ var (
 	// ErrMissingScope is returned when the OAuth client lacks a needed scope.
 	ErrMissingScope = errors.New("OAuth client lacks scope")
 )
+
+// Hosting is how a site is served in services mode. Status is "node",
+// "approved", "pending", "name-taken", "error" or "unknown", and empty when
+// services mode is off. Error is the last error from defining the service.
+type Hosting struct {
+	Status string
+	Error  string
+}
 
 // Approval is a host's approval state for a service.
 type Approval string
@@ -75,7 +86,7 @@ type devices struct {
 
 // NewAPI returns nil, nil when authKey isn't an OAuth client secret.
 func NewAPI(authKey string, tags []string) (Definitions, Devices) {
-	if !strings.HasPrefix(authKey, oAuthClientSecretPrefix) {
+	if !strings.HasPrefix(authKey, OAuthClientSecretPrefix) {
 		return nil, nil
 	}
 	secret, query, _ := strings.Cut(authKey, "?")
@@ -123,7 +134,8 @@ func (o *oauth) HTTPClient(orig *http.Client, _ string) *http.Client {
 	}
 }
 
-func serviceName(site string) string { return "svc:" + site }
+// ServiceName returns the Tailscale Service name of a site.
+func ServiceName(site string) string { return "svc:" + site }
 
 func status(err error) int {
 	var apiErr tailscale.APIError
@@ -135,22 +147,22 @@ func status(err error) int {
 
 func (a *definitions) Ensure(ctx context.Context, site string) error {
 	err := a.client.Services().CreateOrUpdate(ctx, tailscale.Service{
-		Name:    serviceName(site),
+		Name:    ServiceName(site),
 		Ports:   []string{"tcp:443", "tcp:80"},
 		Tags:    a.tags,
 		Comment: ManagedComment,
 	})
 	switch status(err) {
 	case http.StatusConflict:
-		return fmt.Errorf("creating %s: %w: %w", serviceName(site), ErrNameTaken, err)
+		return fmt.Errorf("creating %s: %w: %w", ServiceName(site), ErrNameTaken, err)
 	case http.StatusNotFound:
-		return fmt.Errorf("creating %s: %w \"services\": %w", serviceName(site), ErrMissingScope, err)
+		return fmt.Errorf("creating %s: %w \"services\": %w", ServiceName(site), ErrMissingScope, err)
 	}
 	return err
 }
 
 func (a *definitions) Delete(ctx context.Context, site string) error {
-	err := a.client.Services().Delete(ctx, serviceName(site))
+	err := a.client.Services().Delete(ctx, ServiceName(site))
 	if status(err) == http.StatusNotFound {
 		_, err = a.listServices(ctx)
 	}
@@ -173,14 +185,14 @@ func (a *definitions) ListManaged(ctx context.Context) ([]string, error) {
 	var sites []string
 	for _, svc := range svcs {
 		if svc.Comment == ManagedComment {
-			sites = append(sites, strings.TrimPrefix(svc.Name, "svc:"))
+			sites = append(sites, strings.TrimPrefix(svc.Name, ServiceName("")))
 		}
 	}
 	return sites, nil
 }
 
 func (a *definitions) Approval(ctx context.Context, site, hostNodeID string) (Approval, error) {
-	u := a.baseURL + "/api/v2/tailnet/-/vip-services/" + url.PathEscape(serviceName(site)) + "/devices"
+	u := a.baseURL + "/api/v2/tailnet/-/vip-services/" + url.PathEscape(ServiceName(site)) + "/devices"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return Unknown, err
@@ -191,10 +203,10 @@ func (a *definitions) Approval(ctx context.Context, site, hostNodeID string) (Ap
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return Unknown, fmt.Errorf("reading approval of %s: %w \"services\"", serviceName(site), ErrMissingScope)
+		return Unknown, fmt.Errorf("reading approval of %s: %w \"services\"", ServiceName(site), ErrMissingScope)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Unknown, fmt.Errorf("reading approval of %s: unexpected status %s", serviceName(site), resp.Status)
+		return Unknown, fmt.Errorf("reading approval of %s: unexpected status %s", ServiceName(site), resp.Status)
 	}
 	var body struct {
 		Hosts []struct {
@@ -203,7 +215,7 @@ func (a *definitions) Approval(ctx context.Context, site, hostNodeID string) (Ap
 		} `json:"hosts"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return Unknown, fmt.Errorf("decoding approval of %s: %w", serviceName(site), err)
+		return Unknown, fmt.Errorf("decoding approval of %s: %w", ServiceName(site), err)
 	}
 	for _, h := range body.Hosts {
 		if h.NodeID == hostNodeID && strings.HasPrefix(h.ApprovalLevel, "approved") {

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -65,6 +64,9 @@ func (ss *siteServer) Close() error {
 // creates a real tsnet.Server; tests can replace this to avoid network calls.
 type siteStarter func(site string) (*siteServer, error)
 
+// nodeStarter starts a site as a tsnet node of its own.
+type nodeStarter func(site string, public bool) (*siteServer, error)
+
 // BuildStack constructs the full HTTP handler for a site, including auth
 // middleware, analytics recording, form submission handling, and rate limiting.
 type BuildStack func(site string, handler *serve.Handler, whoIs auth.WhoIsClient, isPublic bool) http.Handler
@@ -100,7 +102,7 @@ type Manager struct {
 	maxSites   int
 	buildStack BuildStack
 	startSite  siteStarter
-	startNode  siteStarter
+	startNode  nodeStarter
 
 	services        bool
 	controlHostname string
@@ -212,7 +214,9 @@ func (m *Manager) EnsureServer(site string) error {
 	// The starting guard prevents concurrent starts for the same site.
 	if old != nil {
 		slog.Info("restarting site", "component", "multihost", "site", site)
-		m.retire(site, old)
+		if err := m.retire(site, old); err != nil {
+			slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
+		}
 	}
 
 	ss, err := m.startSite(site)
@@ -223,11 +227,6 @@ func (m *Manager) EnsureServer(site string) error {
 	if err != nil {
 		m.mu.Unlock()
 		return err
-	}
-	if len(m.servers) >= m.maxSites {
-		m.mu.Unlock()
-		m.retire(site, ss)
-		return fmt.Errorf("maximum site limit (%d) reached", m.maxSites)
 	}
 	m.servers[site] = ss
 	telemetry.SetActiveSites(len(m.servers))
@@ -243,18 +242,13 @@ func (m *Manager) defaultStartSite(site string) (*siteServer, error) {
 	if m.services && !public {
 		return m.startServiceSite(site)
 	}
-	if m.services {
-		if _, err := os.Stat(m.markerPath(site)); err == nil {
-			m.deleteDefinition(site)
-		}
+	if m.services && m.hasMarker(site) {
+		m.deleteDefinition(site)
 	}
-	return m.startNode(site)
+	return m.startNode(site, public)
 }
 
-func (m *Manager) startNodeSite(site string) (*siteServer, error) {
-	merged, _ := m.store.ResolveConfig(site, m.defaults)
-	public := merged.Public != nil && *merged.Public
-
+func (m *Manager) startNodeSite(site string, public bool) (*siteServer, error) {
 	srv := &tsnet.Server{
 		Hostname:      site,
 		Dir:           filepath.Join(m.stateDir, "sites", site),
@@ -331,16 +325,8 @@ func (m *Manager) StopServer(site string) error {
 	telemetry.SetActiveSites(len(m.servers))
 	m.mu.Unlock()
 
-	m.approvalMu.Lock()
-	delete(m.approvals, site)
-	m.approvalMu.Unlock()
-
 	slog.Info("stopping site", "component", "multihost", "site", site)
-	err := ss.Close()
-	if ss.isService {
-		m.deleteDefinition(site)
-	}
-	return err
+	return m.retire(site, ss)
 }
 
 // StartExistingSites starts servers for all created sites. In services mode

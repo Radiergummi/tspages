@@ -14,6 +14,7 @@ import (
 
 	"tspages/internal/auth"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 )
 
 type errReader struct{ err error }
@@ -27,9 +28,9 @@ type mockManager struct {
 	hostErr string
 }
 
-func (m *mockManager) ServiceStatus(string) string { return m.hosting }
-
-func (m *mockManager) ServiceError(string) string { return m.hostErr }
+func (m *mockManager) Hosting(string) tsservice.Hosting {
+	return tsservice.Hosting{Status: m.hosting, Error: m.hostErr}
+}
 
 func newMockManager() *mockManager {
 	return &mockManager{ensured: make(map[string]int), stopped: make(map[string]int)}

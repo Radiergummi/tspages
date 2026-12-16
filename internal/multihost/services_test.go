@@ -216,25 +216,13 @@ func newServicesFixture(t *testing.T, services, public bool) *servicesFixture {
 	}
 	m := New(cfg)
 	nodes := &startLog{}
-	m.startNode = nodes.starter()
+	m.startNode = func(site string, _ bool) (*siteServer, error) { return nodes.starter()(site) }
 
 	if err := store.CreateSite("docs"); err != nil {
 		t.Fatal(err)
 	}
 	if public {
-		if _, err := store.CreateDeployment("docs", "d1"); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.MarkComplete("docs", "d1"); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.ActivateDeployment("docs", "d1"); err != nil {
-			t.Fatal(err)
-		}
-		boolTrue := true
-		if err := store.WriteDeploymentConfig("docs", "d1", storage.SiteConfig{Public: &boolTrue}); err != nil {
-			t.Fatal(err)
-		}
+		setPublic(t, store, "docs", "d1", true)
 	}
 	t.Cleanup(m.Close)
 	return &servicesFixture{m: m, store: store, host: host, defs: defs, devs: devs, ev: ev, nodes: nodes, cfg: cfg}
@@ -490,9 +478,9 @@ func TestServiceStatus(t *testing.T) {
 			if err := f.m.EnsureServer("docs"); err != nil {
 				t.Fatalf("EnsureServer: %v", err)
 			}
-			f.m.ServiceStatus("docs")
+			f.m.Hosting("docs")
 			f.m.waitRefresh(t)
-			if got := f.m.ServiceStatus("docs"); got != tt.want {
+			if got := f.m.Hosting("docs").Status; got != tt.want {
 				t.Errorf("ServiceStatus = %q, want %q", got, tt.want)
 			}
 		})
@@ -501,14 +489,14 @@ func TestServiceStatus(t *testing.T) {
 
 func TestServiceStatus_NotRunningOrOff(t *testing.T) {
 	f := newServicesFixture(t, true, false)
-	if got := f.m.ServiceStatus("docs"); got != "unknown" {
+	if got := f.m.Hosting("docs").Status; got != "unknown" {
 		t.Errorf("stopped site: ServiceStatus = %q, want unknown", got)
 	}
 	off := newServicesFixture(t, false, false)
 	if err := off.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	if got := off.m.ServiceStatus("docs"); got != "" {
+	if got := off.m.Hosting("docs").Status; got != "" {
 		t.Errorf("services off: ServiceStatus = %q, want empty", got)
 	}
 	if n := off.defs.approvalCalls(); n != 0 {
@@ -540,7 +528,7 @@ func TestServiceStatus_NeverBlocksAndRefreshesOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i] = f.m.ServiceStatus("docs")
+			got[i] = f.m.Hosting("docs").Status
 		}()
 	}
 	wg.Wait() // would hang if a call waited on the blocked API
@@ -555,7 +543,7 @@ func TestServiceStatus_NeverBlocksAndRefreshesOnce(t *testing.T) {
 	if n := f.defs.approvalCalls(); n != 1 {
 		t.Errorf("approval calls = %d, want exactly 1", n)
 	}
-	if got := f.m.ServiceStatus("docs"); got != "approved" {
+	if got := f.m.Hosting("docs").Status; got != "approved" {
 		t.Errorf("after refresh: ServiceStatus = %q, want approved", got)
 	}
 }
@@ -568,11 +556,11 @@ func TestServiceStatus_ServesStaleWhileRefreshing(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	f.m.ServiceStatus("docs")
+	f.m.Hosting("docs")
 	f.m.waitRefresh(t)
 
 	for range 3 {
-		if got := f.m.ServiceStatus("docs"); got != "pending" {
+		if got := f.m.Hosting("docs").Status; got != "pending" {
 			t.Fatalf("ServiceStatus = %q, want pending", got)
 		}
 	}
@@ -584,11 +572,11 @@ func TestServiceStatus_ServesStaleWhileRefreshing(t *testing.T) {
 	f.defs.approval = tsservice.Approved
 	f.defs.mu.Unlock()
 	now = now.Add(31 * time.Second)
-	if got := f.m.ServiceStatus("docs"); got != "pending" {
+	if got := f.m.Hosting("docs").Status; got != "pending" {
 		t.Errorf("expired entry: ServiceStatus = %q, want the stale pending", got)
 	}
 	f.m.waitRefresh(t)
-	if got := f.m.ServiceStatus("docs"); got != "approved" {
+	if got := f.m.Hosting("docs").Status; got != "approved" {
 		t.Errorf("after refresh: ServiceStatus = %q, want approved", got)
 	}
 }
@@ -598,7 +586,7 @@ func TestServiceStatus_StopDropsCache(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	f.m.ServiceStatus("docs")
+	f.m.Hosting("docs")
 	f.m.waitRefresh(t)
 	if err := f.m.StopServer("docs"); err != nil {
 		t.Fatal(err)
@@ -611,16 +599,16 @@ func TestServiceStatus_StopDropsCache(t *testing.T) {
 	}
 }
 
-func TestServiceError(t *testing.T) {
+func TestHostingError(t *testing.T) {
 	f := newServicesFixture(t, true, false)
 	f.defs.ensureErr = errors.New("service limit reached")
-	if got := f.m.ServiceError("docs"); got != "" {
+	if got := f.m.Hosting("docs").Error; got != "" {
 		t.Errorf("stopped site: ServiceError = %q, want empty", got)
 	}
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.m.ServiceError("docs"); !strings.Contains(got, "service limit reached") {
+	if got := f.m.Hosting("docs").Error; !strings.Contains(got, "service limit reached") {
 		t.Errorf("ServiceError = %q, want the Ensure error", got)
 	}
 }
@@ -631,7 +619,7 @@ func TestEnsureServer_RetriesFailedDefinition(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.m.ServiceStatus("docs"); got != "name-taken" {
+	if got := f.m.Hosting("docs").Status; got != "name-taken" {
 		t.Fatalf("ServiceStatus = %q, want name-taken", got)
 	}
 
@@ -640,8 +628,8 @@ func TestEnsureServer_RetriesFailedDefinition(t *testing.T) {
 	go func() {
 		defer close(done)
 		for range 100 {
-			f.m.ServiceStatus("docs")
-			f.m.ServiceError("docs")
+			f.m.Hosting("docs")
+			f.m.Hosting("docs")
 		}
 	}()
 	if err := f.m.EnsureServer("docs"); err != nil {
@@ -649,13 +637,13 @@ func TestEnsureServer_RetriesFailedDefinition(t *testing.T) {
 	}
 	<-done
 
-	if got := f.m.ServiceError("docs"); got != "" {
+	if got := f.m.Hosting("docs").Error; got != "" {
 		t.Errorf("ServiceError = %q, want empty after the retry", got)
 	}
 	f.m.waitRefresh(t)
-	f.m.ServiceStatus("docs")
+	f.m.Hosting("docs")
 	f.m.waitRefresh(t)
-	if got := f.m.ServiceStatus("docs"); got != "approved" {
+	if got := f.m.Hosting("docs").Status; got != "approved" {
 		t.Errorf("ServiceStatus = %q, want approved", got)
 	}
 	if n := countOf(f.ev.all(), "ensure docs"); n != 2 {
@@ -676,7 +664,7 @@ func TestFlip_DropsApprovalCache(t *testing.T) {
 	if err := f.m.EnsureServer("docs"); err != nil {
 		t.Fatal(err)
 	}
-	f.m.ServiceStatus("docs")
+	f.m.Hosting("docs")
 	f.m.waitRefresh(t)
 
 	setPublic(t, f.store, "docs", "d1", true)
@@ -704,10 +692,10 @@ func TestServiceSite_ControlPlaneName(t *testing.T) {
 		t.Errorf("Ensure called %d times, want 0", n)
 	}
 	want := "site docs has the control plane's name; rename the site or the control plane"
-	if got := f.m.ServiceError("docs"); got != want {
+	if got := f.m.Hosting("docs").Error; got != want {
 		t.Errorf("ServiceError = %q, want %q", got, want)
 	}
-	if got := f.m.ServiceStatus("docs"); got != "error" {
+	if got := f.m.Hosting("docs").Status; got != "error" {
 		t.Errorf("ServiceStatus = %q, want error", got)
 	}
 	if exists(f.m.markerPath("docs")) {

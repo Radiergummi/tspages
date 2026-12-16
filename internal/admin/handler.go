@@ -5,6 +5,7 @@ import (
 
 	"tspages/internal/analytics"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 	"tspages/internal/webhooks"
 )
@@ -48,8 +49,7 @@ type SiteEnsurer interface {
 
 // HostingStatus reports how a site is hosted in services mode.
 type HostingStatus interface {
-	ServiceStatus(site string) string
-	ServiceError(site string) string
+	Hosting(site string) tsservice.Hosting
 }
 
 // DeliveryLister provides webhook delivery data for the site detail page.

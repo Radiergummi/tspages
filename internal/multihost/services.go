@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"tspages/internal/serve"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 
 	"tailscale.com/client/local"
@@ -29,6 +30,9 @@ type ServiceHost interface {
 type tsnetHost struct {
 	lc *local.Client
 
+	nodeMu sync.Mutex
+	nodeID string // cached once known; a node's stable ID never changes
+
 	// mu serialises listen and close: tsnet reads and writes the serve
 	// config without a lock, so concurrent calls fail with ErrETagMismatch.
 	mu     sync.Mutex
@@ -39,12 +43,12 @@ type tsnetHost struct {
 // server. Service connections arrive from a local address; WhoIs on the
 // control plane still resolves the visitor because tsnet registers each
 // proxied connection with RegisterIPPortIdentity (ipn/ipnlocal/serve.go).
-// Recheck spike check 1 on every tailscale.com upgrade.
+// CLAUDE.md lists the check to repeat on every tailscale.com upgrade.
 func NewTSNetHost(srv *tsnet.Server, lc *local.Client) ServiceHost {
 	return &tsnetHost{
 		lc: lc,
 		listen: func(site string, port uint16, terminateTLS bool) (net.Listener, string, error) {
-			ln, err := srv.ListenService("svc:"+site, tsnet.ServiceModeTCP{Port: port, TerminateTLS: terminateTLS})
+			ln, err := srv.ListenService(tsservice.ServiceName(site), tsnet.ServiceModeTCP{Port: port, TerminateTLS: terminateTLS})
 			if err != nil {
 				return nil, "", err
 			}
@@ -77,14 +81,20 @@ func (l *lockedListener) Close() error {
 }
 
 func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {
+	h.nodeMu.Lock()
+	defer h.nodeMu.Unlock()
+	if h.nodeID != "" {
+		return h.nodeID, nil
+	}
 	st, err := h.lc.StatusWithoutPeers(ctx)
 	if err != nil {
 		return "", err
 	}
-	if st.Self == nil {
+	if st.Self == nil || st.Self.ID == "" {
 		return "", errors.New("status has no self node")
 	}
-	return string(st.Self.ID), nil
+	h.nodeID = string(st.Self.ID)
+	return h.nodeID, nil
 }
 
 // startServiceSite serves a private site as svc:<site> on the control plane.

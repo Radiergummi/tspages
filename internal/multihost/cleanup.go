@@ -95,6 +95,12 @@ func (m *Manager) markerPath(site string) string {
 	return filepath.Join(m.stateDir, "services", site)
 }
 
+// hasMarker reports whether svc:<site> may have been defined by tspages.
+func (m *Manager) hasMarker(site string) bool {
+	_, err := os.Stat(m.markerPath(site))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // markService records that svc:<site> was defined by tspages.
 func (m *Manager) markService(site string) error {
 	if err := os.MkdirAll(filepath.Dir(m.markerPath(site)), 0o700); err != nil {
@@ -138,7 +144,7 @@ func (m *Manager) deleteDefinition(site string) {
 	defer cancel()
 	if err := m.definitions.Delete(ctx, site); err != nil {
 		slog.Warn("deleting service definition failed; delete it in the admin console",
-			"component", "multihost", "site", site, "service", "svc:"+site, "err", err)
+			"component", "multihost", "site", site, "service", tsservice.ServiceName(site), "err", err)
 		return
 	}
 	if err := m.unmarkService(site); err != nil {
@@ -146,20 +152,19 @@ func (m *Manager) deleteDefinition(site string) {
 	}
 }
 
-// retire closes a server that stops serving its site: before the site
-// restarts as the other kind, or when the site limit refuses it. A service's
-// definition is deleted once its listeners are closed; a node's device is
-// deleted by startServiceSite.
-func (m *Manager) retire(site string, old *siteServer) {
+// retire closes a server that stops serving its site, because the site is
+// deleted or restarts as the other kind, and returns the close error. A
+// service's definition is deleted once its listeners are closed; a node's
+// device is deleted by ensureDefinition when the site starts as a service.
+func (m *Manager) retire(site string, old *siteServer) error {
 	m.approvalMu.Lock()
 	delete(m.approvals, site)
 	m.approvalMu.Unlock()
-	if err := old.Close(); err != nil {
-		slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
-	}
+	err := old.Close()
 	if old.isService {
 		m.deleteDefinition(site)
 	}
+	return err
 }
 
 // releaseServiceNames deletes the definitions of sites that were served as
@@ -183,7 +188,7 @@ func (m *Manager) releaseServiceNames() {
 		}
 		slog.Log(context.Background(), level, "listing service definitions failed", "component", "multihost", "err", err)
 	}
-	for _, site := range slices.Compact(slices.Sorted(slices.Values(append(sites, managed...)))) {
+	for _, site := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(sites, managed)))) {
 		m.deleteDefinition(site)
 	}
 }
@@ -194,7 +199,7 @@ func (m *Manager) checkNameFree(site string) error {
 	if m.services {
 		return nil
 	}
-	if _, err := os.Stat(m.markerPath(site)); errors.Is(err, os.ErrNotExist) {
+	if !m.hasMarker(site) {
 		return nil
 	}
 	return fmt.Errorf("svc:%s still holds the site's name; delete it in the Tailscale admin console, then remove %s: %w",

@@ -202,8 +202,8 @@ func (h *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ActiveDeploymentID: found.ActiveDeploymentID,
 	}
 	if h.hosting != nil {
-		ss.Hosting = h.hosting.ServiceStatus(siteName)
-		ss.HostingError = h.hosting.ServiceError(siteName)
+		hosting := h.hosting.Hosting(siteName)
+		ss.Hosting, ss.HostingError = hosting.Status, hosting.Error
 	}
 	// Read the merged config for the active deployment.
 	siteOverrides, _ := h.store.ReadSiteConfig(siteName)
