@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeAPI is an httptest server answering the OAuth token endpoint and the
@@ -146,10 +147,36 @@ func TestNewAPI_SeparateScopes(t *testing.T) {
 			t.Errorf("%s used scope %q, want %q", call, got, want)
 		}
 	}
-	for _, s := range f.tokenScopes {
-		if s != "services" && s != "devices:core" {
-			t.Errorf("token requested scope %q, want services or devices:core only", s)
+	if want := []string{"services", "devices:core"}; !reflect.DeepEqual(f.tokenScopes, want) {
+		t.Errorf("token requests = %v, want one per scope %v", f.tokenScopes, want)
+	}
+}
+
+func TestEnsure_TokenFetchTimesOut(t *testing.T) {
+	prev := tokenTimeout
+	tokenTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { tokenTimeout = prev })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
 		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	defs, _ := NewAPI("tskey-client-abc?baseURL="+url.QueryEscape(srv.URL), []string{"tag:pages"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := defs.Ensure(ctx, "docs")
+
+	if err == nil {
+		t.Error("Ensure = nil, want a token error")
+	}
+	if d := time.Since(start); d >= time.Second {
+		t.Errorf("Ensure took %v, want the token timeout to end it", d)
 	}
 }
 

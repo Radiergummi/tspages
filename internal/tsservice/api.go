@@ -10,12 +10,19 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 	tailscale "tailscale.com/client/tailscale/v2"
 )
 
 // ManagedComment marks service definitions created by tspages.
 const ManagedComment = "managed-by: tspages"
+
+// tokenTimeout bounds OAuth token requests, which oauth2 otherwise sends
+// without a timeout.
+var tokenTimeout = 15 * time.Second
 
 const oAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
 
@@ -83,18 +90,37 @@ func NewAPI(authKey string, tags []string) (Definitions, Devices) {
 	}
 
 	client := func(scope string) *tailscale.Client {
-		return &tailscale.Client{
-			BaseURL: base,
-			Auth: &tailscale.OAuth{
-				ClientID:     "tspages",
-				ClientSecret: secret,
-				Scopes:       []string{scope},
-			},
-		}
+		return &tailscale.Client{BaseURL: base, Auth: newOAuth(baseURL, secret, scope)}
 	}
 	defs := &definitions{client: client("services"), baseURL: baseURL, tags: tags}
 	defs.http = defs.client.Auth.HTTPClient(&http.Client{}, baseURL)
 	return defs, &devices{client: client("devices:core")}
+}
+
+// oauth authenticates with one token source, so every client built from it
+// shares one token.
+type oauth struct {
+	source oauth2.TokenSource
+}
+
+func newOAuth(baseURL, secret, scope string) *oauth {
+	cfg := clientcredentials.Config{
+		ClientID:     "tspages",
+		ClientSecret: secret,
+		TokenURL:     baseURL + "/api/v2/oauth/token",
+		Scopes:       []string{scope},
+	}
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: tokenTimeout})
+	return &oauth{source: cfg.TokenSource(ctx)}
+}
+
+func (o *oauth) HTTPClient(orig *http.Client, _ string) *http.Client {
+	return &http.Client{
+		Transport:     &oauth2.Transport{Base: orig.Transport, Source: o.source},
+		CheckRedirect: orig.CheckRedirect,
+		Jar:           orig.Jar,
+		Timeout:       orig.Timeout,
+	}
 }
 
 func serviceName(site string) string { return "svc:" + site }
