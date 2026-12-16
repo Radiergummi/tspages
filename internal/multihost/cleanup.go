@@ -145,9 +145,13 @@ func (m *Manager) deleteDefinition(site string) {
 }
 
 // retire closes a server that stops serving its site: before the site
-// restarts as the other kind, or when the site limit refuses it. A service's definition is deleted once its listeners are closed; a node's
-// device is deleted by startServiceSite.
+// restarts as the other kind, or when the site limit refuses it. A service's
+// definition is deleted once its listeners are closed; a node's device is
+// deleted by startServiceSite.
 func (m *Manager) retire(site string, old *siteServer) {
+	m.approvalMu.Lock()
+	delete(m.approvals, site)
+	m.approvalMu.Unlock()
 	if err := old.Close(); err != nil {
 		slog.Warn("closing site failed", "component", "multihost", "site", site, "err", err)
 	}

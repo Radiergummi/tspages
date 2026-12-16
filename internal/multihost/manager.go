@@ -31,7 +31,7 @@ type siteServer struct {
 	closer      func() error // if set, used instead of default close logic
 	isPublic    bool
 	isService   bool           // served via ListenService on the control plane; ts is nil
-	defErr      error          // last error from Definitions.Ensure
+	defErr      error          // last error from Definitions.Ensure; guarded by Manager.mu
 	svcLns      []net.Listener // service listeners, closed in Close to un-advertise the service
 }
 
@@ -174,6 +174,20 @@ func (m *Manager) EnsureServer(site string) error {
 			if existing.handler != nil {
 				existing.handler.InvalidateConfig()
 			}
+			if !existing.isService || existing.defErr == nil {
+				m.mu.Unlock()
+				return nil
+			}
+			ch := make(chan struct{})
+			m.starting[site] = ch
+			m.mu.Unlock()
+
+			defErr := m.ensureDefinition(site)
+
+			m.mu.Lock()
+			existing.defErr = defErr
+			delete(m.starting, site)
+			close(ch)
 			m.mu.Unlock()
 			return nil
 		}

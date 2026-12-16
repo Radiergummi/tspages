@@ -86,33 +86,11 @@ func (h *tsnetHost) NodeID(ctx context.Context) (string, error) {
 	return string(st.Self.ID), nil
 }
 
-// startServiceSite serves a private site as svc:<site> on the control plane,
-// after deleting the device of the site's former node, which holds the name.
-// A failed cleanup or Ensure is logged and recorded; the site listens anyway,
-// so it serves as soon as the definition is fixed.
+// startServiceSite serves a private site as svc:<site> on the control plane.
+// A failed definition is recorded; the site listens anyway, so it serves as
+// soon as the definition is fixed.
 func (m *Manager) startServiceSite(site string) (*siteServer, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
-	rmErr := m.removeOldDevice(ctx, site)
-	cancel()
-	if rmErr != nil {
-		slog.Warn("removing old site device failed", "component", "multihost", "site", site, "err", rmErr)
-	}
-	if err := m.markService(site); err != nil {
-		slog.Warn("writing service marker failed", "component", "multihost", "site", site, "err", err)
-	}
-
-	var defErr error
-	if m.definitions != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
-		defErr = m.definitions.Ensure(ctx, site)
-		cancel()
-		if defErr != nil {
-			slog.Warn("ensuring service definition failed", "component", "multihost", "site", site, "err", defErr)
-			if rmErr != nil {
-				defErr = errors.Join(defErr, rmErr)
-			}
-		}
-	}
+	defErr := m.ensureDefinition(site)
 
 	ln, fqdn, err := m.host.ListenService(site, 443, true)
 	if err != nil {
@@ -145,4 +123,32 @@ func (m *Manager) startServiceSite(site string) (*siteServer, error) {
 	}
 
 	return &siteServer{httpSrv: httpSrv, redirectSrv: redirectSrv, handler: handler, isService: true, defErr: defErr, svcLns: svcLns}, nil
+}
+
+// ensureDefinition deletes the device of the site's former node, which holds
+// the name, then creates svc:<site>. Failures are logged and returned.
+func (m *Manager) ensureDefinition(site string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), m.apiTimeout)
+	rmErr := m.removeOldDevice(ctx, site)
+	cancel()
+	if rmErr != nil {
+		slog.Warn("removing old site device failed", "component", "multihost", "site", site, "err", rmErr)
+	}
+	if err := m.markService(site); err != nil {
+		slog.Warn("writing service marker failed", "component", "multihost", "site", site, "err", err)
+	}
+	if m.definitions == nil {
+		return nil
+	}
+
+	ctx, cancel = context.WithTimeout(context.Background(), m.apiTimeout)
+	defErr := m.definitions.Ensure(ctx, site)
+	cancel()
+	if defErr != nil {
+		slog.Warn("ensuring service definition failed", "component", "multihost", "site", site, "err", defErr)
+		if rmErr != nil {
+			defErr = errors.Join(defErr, rmErr)
+		}
+	}
+	return defErr
 }

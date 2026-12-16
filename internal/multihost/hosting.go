@@ -28,15 +28,19 @@ func (m *Manager) ServiceStatus(site string) string {
 
 	m.mu.Lock()
 	ss, ok := m.servers[site]
+	var defErr error
+	if ok {
+		defErr = ss.defErr
+	}
 	m.mu.Unlock()
 	switch {
 	case !ok:
 		return "unknown"
 	case !ss.isService:
 		return "node"
-	case errors.Is(ss.defErr, tsservice.ErrNameTaken):
+	case errors.Is(defErr, tsservice.ErrNameTaken):
 		return "name-taken"
-	case ss.defErr != nil:
+	case defErr != nil:
 		return "error"
 	case m.definitions == nil:
 		return "unknown"

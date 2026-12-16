@@ -623,3 +623,70 @@ func TestServiceError(t *testing.T) {
 		t.Errorf("ServiceError = %q, want the Ensure error", got)
 	}
 }
+
+func TestEnsureServer_RetriesFailedDefinition(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.defs.ensureErr = fmt.Errorf("creating svc:docs: %w", tsservice.ErrNameTaken)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.m.ServiceStatus("docs"); got != "name-taken" {
+		t.Fatalf("ServiceStatus = %q, want name-taken", got)
+	}
+
+	f.defs.ensureErr = nil
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			f.m.ServiceStatus("docs")
+			f.m.ServiceError("docs")
+		}
+	}()
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatalf("EnsureServer: %v", err)
+	}
+	<-done
+
+	if got := f.m.ServiceError("docs"); got != "" {
+		t.Errorf("ServiceError = %q, want empty after the retry", got)
+	}
+	f.m.waitRefresh(t)
+	f.m.ServiceStatus("docs")
+	f.m.waitRefresh(t)
+	if got := f.m.ServiceStatus("docs"); got != "approved" {
+		t.Errorf("ServiceStatus = %q, want approved", got)
+	}
+	if n := countOf(f.ev.all(), "ensure docs"); n != 2 {
+		t.Errorf("Ensure called %d times, want 2", n)
+	}
+
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(f.ev.all(), "ensure docs"); n != 2 {
+		t.Errorf("Ensure called %d times after success, want still 2", n)
+	}
+}
+
+func TestFlip_DropsApprovalCache(t *testing.T) {
+	f := newServicesFixture(t, true, false)
+	f.useNodeFake()
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+	f.m.ServiceStatus("docs")
+	f.m.waitRefresh(t)
+
+	setPublic(t, f.store, "docs", "d1", true)
+	if err := f.m.EnsureServer("docs"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.m.approvalMu.Lock()
+	_, ok := f.m.approvals["docs"]
+	f.m.approvalMu.Unlock()
+	if ok {
+		t.Error("approval cache entry survived the flip to a node")
+	}
+}
