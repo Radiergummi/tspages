@@ -13,7 +13,7 @@
     "chart.js": "^4.6.3",
     "chartjs-chart-treemap": "^5.0.2",
     "fflate": "^0.8.4",
-    "lucide-static": "^1.91.0",
+    "lucide-static": "^1.92.0",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
