@@ -167,6 +167,7 @@ type SiteHandler struct {
 	dnsSuffix string
 	defaults  storage.SiteConfig
 	notifier  DeliveryLister
+	hosting   HostingStatus
 }
 
 func (h *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +200,10 @@ func (h *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ss := SiteStatus{
 		Name:               found.Name,
 		ActiveDeploymentID: found.ActiveDeploymentID,
+	}
+	if h.hosting != nil {
+		hosting := h.hosting.Hosting(siteName)
+		ss.Hosting, ss.HostingError = hosting.Status, hosting.Error
 	}
 	// Read the merged config for the active deployment.
 	siteOverrides, _ := h.store.ReadSiteConfig(siteName)

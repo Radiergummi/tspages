@@ -123,16 +123,39 @@ func Deploy(args []string) error {
 		DeploymentID string `json:"deployment_id"`
 		Site         string `json:"site"`
 		URL          string `json:"url"`
+		Hosting      string `json:"hosting"`
+		HostingError string `json:"hosting_error"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return fmt.Errorf("parsing response: %w", err)
 	}
 
 	fmt.Fprintf(os.Stderr, "Deployed %s (%s)\n", result.Site, result.DeploymentID)
+	if warning := hostingWarning(site, result.Hosting, result.HostingError); warning != "" {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+	}
 	if result.URL != "" {
 		fmt.Println(result.URL)
 	}
 	return nil
+}
+
+// hostingWarning returns what is wrong with a site's Tailscale Service and
+// what to do about it, or "" when nothing is wrong.
+func hostingWarning(site, hosting, hostingError string) string {
+	notServing := "svc:" + site + " is not serving traffic yet; "
+	switch hosting {
+	case "pending":
+		return notServing + "approve it in the admin console"
+	case "name-taken", "error":
+		if hostingError != "" {
+			return notServing + hostingError
+		}
+		return notServing + "see the site's status in the admin UI"
+	case "unknown":
+		return "couldn't confirm that svc:" + site + " is approved yet; check the site page"
+	}
+	return ""
 }
 
 // prepareBody reads the path and returns the upload body and an optional

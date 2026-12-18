@@ -33,6 +33,7 @@ type TailscaleConfig struct {
 	AuthKey    string   `toml:"auth_key"`
 	Capability string   `toml:"capability"`
 	Tags       []string `toml:"tags"`
+	Services   bool     `toml:"services"`
 }
 
 type ServerConfig struct {
@@ -92,6 +93,10 @@ func Load(path string) (*Config, error) {
 				cfg.Tailscale.Tags = append(cfg.Tailscale.Tags, tag)
 			}
 		}
+	}
+	boolDefault(md, &cfg.Tailscale.Services, "TSPAGES_SERVICES", false, "tailscale", "services")
+	if cfg.Tailscale.Services && len(cfg.Tailscale.Tags) == 0 {
+		return nil, fmt.Errorf("tailscale.services requires tailscale.tags (set tags in the config file or TSPAGES_TAGS)")
 	}
 	strDefault(&cfg.Server.DataDir, "TSPAGES_DATA_DIR", "./data")
 	strDefault(&cfg.Server.LogLevel, "TSPAGES_LOG_LEVEL", "warn")

@@ -15,3 +15,5 @@
   `ValidSiteNameForSuffix` when creating a site, which also checks the full hostname length.
 - The serve handler resolves symlinks before its path containment check; keep that order.
 - In tests, inject capabilities with `auth.ContextWithCaps` instead of mocking WhoIs.
+- When bumping `tailscale.com`, recheck that `WhoIs` resolves `ListenService` connections and denies
+  direct local ones (`internal/multihost/services.go`).

@@ -715,3 +715,44 @@ func TestLoad_TagsEnvOverridesTOML(t *testing.T) {
 		t.Errorf("tags = %v, want env value", cfg.Tailscale.Tags)
 	}
 }
+
+func TestLoad_ServicesDefaultFalse(t *testing.T) {
+	cfg, err := Load("/nonexistent/path/tspages.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tailscale.Services {
+		t.Error("services = true, want default false")
+	}
+}
+
+func TestLoad_ServicesFromEnv(t *testing.T) {
+	t.Setenv("TSPAGES_SERVICES", "true")
+	t.Setenv("TSPAGES_TAGS", "tag:pages")
+	cfg, err := Load("/nonexistent/path/tspages.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Tailscale.Services {
+		t.Error("services = false, want true from env")
+	}
+
+	path := filepath.Join(t.TempDir(), "tspages.toml")
+	os.WriteFile(path, []byte("[tailscale]\nservices = true\ntags = [\"tag:pages\"]\n"), 0644)
+	t.Setenv("TSPAGES_SERVICES", "0")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tailscale.Services {
+		t.Error("services = true, want env 0 to override TOML")
+	}
+}
+
+func TestLoad_ServicesRequiresTags(t *testing.T) {
+	t.Setenv("TSPAGES_SERVICES", "true")
+	_, err := Load("/nonexistent/path/tspages.toml")
+	if err == nil || !strings.Contains(err.Error(), "tailscale.services requires tailscale.tags") {
+		t.Fatalf("err = %v, want tags requirement", err)
+	}
+}

@@ -8,12 +8,14 @@ import (
 	"tspages/internal/analytics"
 	"tspages/internal/auth"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 )
 
 // SiteHealthChecker is the subset of multihost.Manager needed for health checks.
 type SiteHealthChecker interface {
 	IsRunning(site string) bool
+	Hosting(site string) tsservice.Hosting
 }
 
 // Config holds dependencies for telemetry route handlers.
@@ -137,12 +139,19 @@ func (h *SiteHealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	if err := json.NewEncoder(w).Encode(map[string]any{
+	body := map[string]any{
 		"status":            status,
 		"site":              siteName,
 		"server":            map[bool]string{true: "running", false: "stopped"}[running],
 		"active_deployment": site.ActiveDeploymentID,
-	}); err != nil {
+	}
+	if hosting := h.checker.Hosting(siteName); hosting.Status != "" {
+		body["hosting"] = hosting.Status
+		if hosting.Error != "" {
+			body["hosting_error"] = hosting.Error
+		}
+	}
+	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Warn("encoding health response failed", "component", "telemetry", "site", siteName, "err", err)
 	}
 }

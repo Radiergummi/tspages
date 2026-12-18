@@ -30,6 +30,12 @@ The auth key must be **reusable** since multiple tsnet servers register with it.
 Tailscale admin console with Tags set to `tag:pages`, or use an OAuth client to create auth keys
 programmatically.
 
+In [services mode](configuration#services-mode), private sites are Tailscale Services on the
+control plane device instead of separate devices. App grants still target the host's tag
+(`dst: ["tag:pages"]`, no `ip`). A grant with `dst: ["svc:<site>"]` and `app` does not deliver the
+tspages capability; reaching the service needs its own network grant (`dst: ["svc:<site>"]`,
+`ip: ["tcp:80", "tcp:443"]`).
+
 ## Access levels
 
 Each capability object has an `access` level that determines what actions are allowed. Higher levels

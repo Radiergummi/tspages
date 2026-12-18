@@ -234,3 +234,85 @@ func TestDeploy_EscapesSpecialCharsInFilename(t *testing.T) {
 		t.Errorf("request URI = %q, want %q", gotPath, want)
 	}
 }
+
+func TestCLIDeploy_WarnsWhenNotServing(t *testing.T) {
+	tests := []struct {
+		hosting      string
+		hostingError string
+		hint         string
+	}{
+		{"pending", "", "approve it in the admin console"},
+		{"name-taken", "creating svc:mysite: name held by a device", "creating svc:mysite: name held by a device"},
+		{"error", "site mysite has the control plane's name; rename the site or the control plane", "site mysite has the control plane's name"},
+		{"unknown", "", "couldn't confirm that svc:mysite is approved yet; check the site page"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.hosting, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{
+					"deployment_id": "test-123",
+					"site":          "mysite",
+					"hosting":       tt.hosting,
+					"hosting_error": tt.hostingError,
+				})
+			}))
+			defer srv.Close()
+
+			p := filepath.Join(t.TempDir(), "index.html")
+			os.WriteFile(p, []byte("<h1>hi</h1>"), 0644)
+
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			orig := os.Stderr
+			os.Stderr = w
+			err = Deploy([]string{"--server", srv.URL, p, "mysite"})
+			os.Stderr = orig
+			w.Close()
+			if err != nil {
+				t.Fatalf("Deploy returned %v, want nil", err)
+			}
+			var buf bytes.Buffer
+			buf.ReadFrom(r)
+
+			var warnings []string
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if strings.Contains(line, "svc:mysite") {
+					warnings = append(warnings, line)
+				}
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("got %d warning lines in %q, want 1", len(warnings), buf.String())
+			}
+			if !strings.Contains(warnings[0], tt.hint) {
+				t.Errorf("warning %q lacks hint %q", warnings[0], tt.hint)
+			}
+		})
+	}
+}
+
+func TestCLIDeploy_NoWarningWhenServing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"deployment_id": "x", "site": "mysite", "hosting": "approved"})
+	}))
+	defer srv.Close()
+	p := filepath.Join(t.TempDir(), "index.html")
+	os.WriteFile(p, []byte("hi"), 0644)
+
+	r, w, _ := os.Pipe()
+	orig := os.Stderr
+	os.Stderr = w
+	err := Deploy([]string{"--server", srv.URL, p, "mysite"})
+	os.Stderr = orig
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	buf.ReadFrom(r)
+	if strings.Contains(buf.String(), "svc:") {
+		t.Errorf("unexpected warning: %q", buf.String())
+	}
+}

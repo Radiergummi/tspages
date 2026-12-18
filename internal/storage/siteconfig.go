@@ -330,8 +330,27 @@ func (s *Store) WriteSiteConfig(site string, cfg SiteConfig) error {
 	if err != nil {
 		return fmt.Errorf("marshal site config: %w", err)
 	}
+	// Written to a temporary file and renamed, so a concurrent reader sees
+	// the old or the new config, never an empty or partial one.
 	path := filepath.Join(s.dataDir, "sites", site, siteConfigFile)
-	return os.WriteFile(path, data, 0644)
+	tmp, err := os.CreateTemp(filepath.Dir(path), siteConfigFile+".tmp*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0644) //nolint:gosec // G302: the mode the config file always had
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name()) //nolint:errcheck // cleanup on error path
+	}
+	return err
 }
 
 // WriteDeploymentConfig writes per-deployment config to the deployment directory.
