@@ -18,11 +18,11 @@ require (
 	go.abhg.dev/goldmark/frontmatter v0.3.0
 	go.abhg.dev/goldmark/toc v0.12.0
 	golang.org/x/net v0.65.0
-	golang.org/x/oauth2 v0.37.0
+	golang.org/x/oauth2 v0.38.0
 	golang.org/x/time v0.16.0
 	modernc.org/sqlite v1.64.0
-	tailscale.com v1.106.5
-	tailscale.com/client/tailscale/v2 v2.12.0
+	tailscale.com v1.106.6
+	tailscale.com/client/tailscale/v2 v2.13.0
 )
 
 require (
