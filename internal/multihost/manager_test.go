@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"tspages/internal/analytics"
 	"tspages/internal/auth"
@@ -505,5 +506,44 @@ func TestFormHandler_POSTRoute_FormsDisabled(t *testing.T) {
 	// Forms are disabled so the form handler should return 405.
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want %d (forms disabled)", w.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+func TestStartExistingSites_ServicesOff_Sequential(t *testing.T) {
+	m, _ := newTestManager(t, 10)
+	for _, site := range []string{"alpha", "beta", "gamma", "delta", "epsilon"} {
+		if err := m.store.CreateSite(site); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var active atomic.Int32
+	var mu sync.Mutex
+	var order []string
+	m.startSite = func(site string) (*siteServer, error) {
+		if active.Add(1) > 1 {
+			t.Errorf("site %q started while another site was starting", site)
+		}
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		order = append(order, site)
+		mu.Unlock()
+		active.Add(-1)
+		return &siteServer{closer: func() error { return nil }}, nil
+	}
+
+	if err := m.StartExistingSites(); err != nil {
+		t.Fatal(err)
+	}
+
+	sites, err := m.store.ListSites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]string, 0, len(sites))
+	for _, s := range sites {
+		want = append(want, s.Name)
+	}
+	if fmt.Sprint(order) != fmt.Sprint(want) {
+		t.Errorf("start order = %v, want %v", order, want)
 	}
 }

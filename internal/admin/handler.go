@@ -5,6 +5,7 @@ import (
 
 	"tspages/internal/analytics"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 	"tspages/internal/webhooks"
 )
@@ -23,6 +24,8 @@ type SiteStatus struct {
 	OGDescription        string `json:"og_description,omitempty"`
 	OGImage              string `json:"og_image,omitempty"`
 	Favicon              string `json:"favicon,omitempty"`
+	Hosting              string `json:"hosting,omitempty"`
+	HostingError         string `json:"hosting_error,omitempty"`
 }
 
 // SitesResponse is the JSON response for GET /sites.
@@ -44,6 +47,11 @@ type SiteEnsurer interface {
 	EnsureServer(site string) error
 }
 
+// HostingStatus reports how a site is hosted in services mode.
+type HostingStatus interface {
+	Hosting(site string) tsservice.Hosting
+}
+
 // DeliveryLister provides webhook delivery data for the site detail page.
 type DeliveryLister interface {
 	Fire(event string, site string, cfg storage.SiteConfig, data map[string]any)
@@ -56,6 +64,7 @@ type Config struct {
 	Recorder  *analytics.Recorder
 	DNSSuffix string
 	Ensurer   SiteEnsurer
+	Hosting   HostingStatus
 	Defaults  storage.SiteConfig
 	Notifier  DeliveryLister
 }
@@ -63,7 +72,7 @@ type Config struct {
 // RegisterRoutes registers all admin UI routes on the given mux.
 func RegisterRoutes(mux *http.ServeMux, withAuth, withMutate, withQuery func(http.Handler) http.Handler, cfg Config) {
 	sites := &SitesHandler{store: cfg.Store, recorder: cfg.Recorder, dnsSuffix: cfg.DNSSuffix, defaults: cfg.Defaults}
-	site := &SiteHandler{store: cfg.Store, recorder: cfg.Recorder, dnsSuffix: cfg.DNSSuffix, defaults: cfg.Defaults, notifier: cfg.Notifier}
+	site := &SiteHandler{store: cfg.Store, recorder: cfg.Recorder, dnsSuffix: cfg.DNSSuffix, defaults: cfg.Defaults, notifier: cfg.Notifier, hosting: cfg.Hosting}
 	deployment := &DeploymentHandler{store: cfg.Store, dnsSuffix: cfg.DNSSuffix}
 	createSite := &CreateSiteHandler{store: cfg.Store, dnsSuffix: cfg.DNSSuffix, defaults: cfg.Defaults, ensurer: cfg.Ensurer, notifier: cfg.Notifier}
 	deployments := &DeploymentsHandler{store: cfg.Store}

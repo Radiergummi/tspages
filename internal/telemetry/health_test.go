@@ -13,6 +13,7 @@ import (
 	"tspages/internal/auth"
 	dbpkg "tspages/internal/db"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 
 	_ "modernc.org/sqlite"
 )
@@ -141,9 +142,32 @@ func TestHealthHandler_NoAnalytics(t *testing.T) {
 // mockChecker implements SiteHealthChecker for testing.
 type mockChecker struct {
 	running map[string]bool
+	hosting string
+	hostErr string
 }
 
 func (m *mockChecker) IsRunning(site string) bool { return m.running[site] }
+
+func (m *mockChecker) Hosting(string) tsservice.Hosting {
+	return tsservice.Hosting{Status: m.hosting, Error: m.hostErr}
+}
+
+func TestSiteHealth_IncludesHosting(t *testing.T) {
+	store := setupStore(t)
+	checker := &mockChecker{running: map[string]bool{"docs": true}, hosting: "error", hostErr: "service limit"}
+	h := &SiteHealthHandler{store: store, checker: checker}
+
+	req := reqWithAuth("GET", "/sites/docs/healthz", adminCaps, adminID)
+	req.SetPathValue("site", "docs")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	var resp map[string]any
+	json.NewDecoder(rec.Body).Decode(&resp)
+	if resp["hosting"] != "error" || resp["hosting_error"] != "service limit" {
+		t.Errorf("hosting = %v, hosting_error = %v", resp["hosting"], resp["hosting_error"])
+	}
+}
 
 func TestSiteHealthHandler_Running(t *testing.T) {
 	store := setupStore(t)

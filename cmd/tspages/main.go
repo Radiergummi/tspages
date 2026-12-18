@@ -33,6 +33,7 @@ import (
 	"tspages/internal/submissions"
 	"tspages/internal/telemetry"
 	"tspages/internal/tsadapter"
+	"tspages/internal/tsservice"
 	"tspages/internal/web"
 	"tspages/internal/webhooks"
 
@@ -40,11 +41,6 @@ import (
 )
 
 var version = "dev"
-
-// oAuthClientSecretPrefix is the prefix of Tailscale OAuth client secrets.
-// tsnet natively resolves auth keys with this prefix by exchanging the
-// secret for a short-lived API token and minting a per-registration key.
-const oAuthClientSecretPrefix = "tskey-client-" //nolint:gosec // G101: key-type prefix, not a credential
 
 func main() {
 	// Subcommand dispatch — must happen before flag.Parse().
@@ -111,7 +107,7 @@ func run() error {
 	// parameters unless it sets ephemeral itself. Other parameters
 	// (preauthorized, baseURL) stay the operator's choice.
 	cfg.Tailscale.AuthKey = appendOAuthKeyDefaults(cfg.Tailscale.AuthKey)
-	if strings.HasPrefix(cfg.Tailscale.AuthKey, oAuthClientSecretPrefix) && len(cfg.Tailscale.Tags) == 0 {
+	if strings.HasPrefix(cfg.Tailscale.AuthKey, tsservice.OAuthClientSecretPrefix) && len(cfg.Tailscale.Tags) == 0 {
 		return fmt.Errorf("an OAuth client secret as auth_key requires tailscale.tags " +
 			"(the tags are applied to every tspages server and its minted keys); " +
 			"set tags in the config file or TSPAGES_TAGS")
@@ -187,6 +183,10 @@ func run() error {
 	if status.CurrentTailnet != nil {
 		dnsSuffix = status.CurrentTailnet.MagicDNSSuffix
 	}
+	if status.Self == nil || status.Self.ID == "" {
+		return errors.New("tailnet status has no self node")
+	}
+	nodeID := string(status.Self.ID)
 
 	// Create push notifier after DNS suffix is known so the VAPID subject
 	// contains the full FQDN (Apple rejects bare hostnames without a TLD).
@@ -251,19 +251,26 @@ func run() error {
 		return cop.Handler(mux)
 	}
 
+	whoIsClient := tsadapter.New(lc)
+	definitions, devices := tsservice.NewAPI(cfg.Tailscale.AuthKey, cfg.Tailscale.Tags, cfg.Tailscale.Hostname, nodeID)
 	mgr := multihost.New(multihost.ManagerConfig{
-		Store:      store,
-		StateDir:   cfg.Tailscale.StateDir,
-		AuthKey:    cfg.Tailscale.AuthKey,
-		Tags:       cfg.Tailscale.Tags,
-		DNSSuffix:  dnsSuffix,
-		Defaults:   cfg.Defaults,
-		MaxSites:   cfg.Server.MaxSites,
-		BuildStack: buildStack,
+		Store:           store,
+		StateDir:        cfg.Tailscale.StateDir,
+		AuthKey:         cfg.Tailscale.AuthKey,
+		Tags:            cfg.Tailscale.Tags,
+		DNSSuffix:       dnsSuffix,
+		Defaults:        cfg.Defaults,
+		MaxSites:        cfg.Server.MaxSites,
+		BuildStack:      buildStack,
+		Services:        cfg.Tailscale.Services,
+		ControlHostname: cfg.Tailscale.Hostname,
+		Host:            multihost.NewTSNetHost(srv, lc),
+		HostWhoIs:       whoIsClient,
+		Definitions:     definitions,
+		Devices:         devices,
 	})
 	defer mgr.Close()
 
-	whoIsClient := tsadapter.New(lc)
 	withAuth := auth.Middleware(whoIsClient, cfg.Tailscale.Capability)
 	denyRateLimit := func(w http.ResponseWriter, r *http.Request) {
 		web.RenderError(w, r, http.StatusTooManyRequests, "Rate limit exceeded. Please wait a moment and try again.")
@@ -313,6 +320,7 @@ func run() error {
 		Recorder:  recorder,
 		DNSSuffix: dnsSuffix,
 		Ensurer:   mgr,
+		Hosting:   mgr,
 		Defaults:  cfg.Defaults,
 		Notifier:  webhookNotifier,
 	})
@@ -407,10 +415,13 @@ func run() error {
 		}()
 	}
 
-	// Start servers for all sites with active deployments
-	if err := mgr.StartExistingSites(); err != nil {
-		slog.Warn("starting existing sites", "component", "server", "err", err)
-	}
+	// Start servers for all sites with active deployments. In the background,
+	// since it may wait on the Tailscale API and the control plane must not.
+	go func() {
+		if err := mgr.StartExistingSites(); err != nil {
+			slog.Warn("starting existing sites", "component", "server", "err", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -492,7 +503,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 // tspages' long-lived servers, so ephemeral=false is merged in unless
 // the secret sets ephemeral itself. Other parameters are kept.
 func appendOAuthKeyDefaults(authKey string) string {
-	if !strings.HasPrefix(authKey, oAuthClientSecretPrefix) {
+	if !strings.HasPrefix(authKey, tsservice.OAuthClientSecretPrefix) {
 		return authKey
 	}
 	// Merge a default rather than skipping on any query: a secret with

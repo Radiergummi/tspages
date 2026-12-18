@@ -36,6 +36,10 @@ Response:
 }
 ```
 
+In services mode the response also has a `hosting` field (`node`, `approved`, `pending`,
+`name-taken`, `error` or `unknown`). Anything other than `node` or `approved` means the site isn't
+receiving traffic yet; see [Telemetry](telemetry) for what each value means.
+
 Requires `deploy` capability for the target site. If the site doesn't exist yet, it is created
 automatically (requires `admin`).
 

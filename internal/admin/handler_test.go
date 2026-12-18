@@ -15,6 +15,7 @@ import (
 	"tspages/internal/auth"
 	dbpkg "tspages/internal/db"
 	"tspages/internal/storage"
+	"tspages/internal/tsservice"
 
 	_ "modernc.org/sqlite"
 )
@@ -22,6 +23,12 @@ import (
 type mockEnsurer struct {
 	ensured []string
 	err     error
+}
+
+type mockHosting struct{ status, err string }
+
+func (m mockHosting) Hosting(string) tsservice.Hosting {
+	return tsservice.Hosting{Status: m.status, Error: m.err}
 }
 
 func (m *mockEnsurer) EnsureServer(site string) error {
@@ -1021,5 +1028,57 @@ func TestSiteDeploymentsHandler_InvalidSite(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestSiteHandler_IncludesHosting(t *testing.T) {
+	hs, _ := setupHandlers(t)
+	h := hs.Site
+	h.hosting = mockHosting{status: "pending"}
+
+	req := reqWithAuth("GET", "/sites/demo", adminCaps, adminID)
+	req.Header.Set("Accept", "application/json")
+	req.SetPathValue("site", "demo")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp SiteDetailResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Site.Hosting != "pending" {
+		t.Errorf("hosting = %q, want pending", resp.Site.Hosting)
+	}
+
+	req = reqWithAuth("GET", "/sites/demo", adminCaps, adminID)
+	req.SetPathValue("site", "demo")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "Service pending approval") {
+		t.Errorf("page lacks the pending pill")
+	}
+
+	h.hosting = mockHosting{status: "error", err: "limit of 10 services reached"}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "Service definition failed: limit of 10 services reached") {
+		t.Errorf("page lacks the error pill with text")
+	}
+	jreq := reqWithAuth("GET", "/sites/demo", adminCaps, adminID)
+	jreq.Header.Set("Accept", "application/json")
+	jreq.SetPathValue("site", "demo")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, jreq)
+	if !strings.Contains(rec.Body.String(), `"hosting_error":"limit of 10 services reached"`) {
+		t.Errorf("json lacks hosting_error: %s", rec.Body.String())
+	}
+
+	h.hosting = mockHosting{status: "node"}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if strings.Contains(rec.Body.String(), "Service ") {
+		t.Errorf("node hosting should show no pill")
 	}
 }
